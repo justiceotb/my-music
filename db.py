@@ -89,6 +89,13 @@ def init_db(db_path: str) -> None:
     """Create tables if they don't exist yet, and migrate existing schemas."""
     with get_connection(db_path) as conn:
         conn.executescript(SCHEMA)
+        conn.executescript(STYLES_SCHEMA)
+        for col in ("cover_url TEXT", "date_added TEXT"):
+            try:
+                conn.execute(f"ALTER TABLE albums ADD COLUMN {col}")
+                conn.commit()
+            except Exception:
+                pass  # Column already exists
         # Migration: add summary_casual column to existing databases
         try:
             conn.execute("ALTER TABLE tracks ADD COLUMN summary_casual TEXT")
@@ -159,6 +166,29 @@ def init_db(db_path: str) -> None:
             conn.commit()
         except Exception:
             pass
+
+
+STYLES_SCHEMA = """
+CREATE TABLE IF NOT EXISTS album_styles (
+    album_id INTEGER NOT NULL REFERENCES albums(discogs_id) ON DELETE CASCADE,
+    kind     TEXT    NOT NULL,  -- "style" | "genre"
+    name     TEXT    NOT NULL,
+    PRIMARY KEY (album_id, kind, name)
+);
+CREATE INDEX IF NOT EXISTS idx_album_styles_name ON album_styles(kind, name);
+"""
+
+
+def set_album_styles(conn, album_id: int, styles, genres=None) -> None:
+    """Replace an album's styles and genres. None leaves that kind untouched."""
+    for kind, names in (("style", styles), ("genre", genres)):
+        if not isinstance(names, (list, tuple)):
+            continue
+        conn.execute("DELETE FROM album_styles WHERE album_id = ? AND kind = ?", (album_id, kind))
+        conn.executemany(
+            "INSERT OR IGNORE INTO album_styles (album_id, kind, name) VALUES (?, ?, ?)",
+            [(album_id, kind, n) for n in names if n],
+        )
 
 
 MEDIA_TYPES = ("vinyl", "cd")

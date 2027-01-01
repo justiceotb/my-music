@@ -168,6 +168,7 @@
         <div class="sidebar-tabs">
           <div class="sidebar-tab-bar">
             <button class="sidebar-tab-btn active" data-tab="tags">Tags</button>
+            <button class="sidebar-tab-btn" data-tab="styles">Styles</button>
             <button class="sidebar-tab-btn" data-tab="albums">Albums</button>
             <button class="sidebar-tab-btn" data-tab="lists">Lists</button>
           </div>
@@ -187,6 +188,10 @@
               </div>
             </div>
             <div id="tags"></div>
+          </div>
+
+          <div class="sidebar-tab-panel hidden" data-panel="styles">
+            <div id="styles"></div>
           </div>
 
           <div class="sidebar-tab-panel hidden" data-panel="albums">
@@ -281,6 +286,7 @@
         <p id="modal-meta" class="secondary"></p>
         <a id="modal-discogs-link" href="#" target="_blank" rel="noopener" class="discogs-link hidden">View on Discogs ↗</a>
       </header>
+      <p id="modal-styles" class="modal-styles"></p>
       <div id="modal-tags"></div>
       <div id="modal-singles" style="display:none"></div>
       <p id="modal-summary"></p>

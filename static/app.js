@@ -9,6 +9,7 @@ const state = {
   trackSort: "artist",
   albumSort: "artist",
   themeFilter: null,
+  styles: new Set(),
 };
 
 // Which collection is on screen. Vinyl and CD are never shown together.
@@ -46,8 +47,39 @@ async function loadStats() {
 
 // ── Albums sidebar ────────────────────────────
 
+async function loadStyles() {
+  const container = el("styles");
+  try {
+    const styles = await apiFetch("/api/styles");
+    container.innerHTML = styles.length ? "" : "<p><small>No styles yet. Run Sync Discogs to load them.</small></p>";
+    styles.forEach(({ name, count }) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "tag-pill";
+      btn.textContent = `${name} (${count})`;
+      btn.setAttribute("aria-pressed", String(state.styles.has(name)));
+      btn.classList.toggle("active", state.styles.has(name));
+      btn.addEventListener("click", () => {
+        if (!state.styles.delete(name)) state.styles.add(name);
+        btn.classList.toggle("active", state.styles.has(name));
+        btn.setAttribute("aria-pressed", String(state.styles.has(name)));
+        state.page = 1;
+        state.albumId = null;
+        updateResetBtn();
+        loadAlbums();
+        loadTracks();
+      });
+      container.appendChild(btn);
+    });
+  } catch (_) {}
+}
+
+function styleQuery() {
+  return [...state.styles].map(s => `&style=${encodeURIComponent(s)}`).join("");
+}
+
 async function loadAlbums() {
-  const albums = await apiFetch(`/api/albums?sort=${state.albumSort}`);
+  const albums = await apiFetch(`/api/albums?sort=${state.albumSort}${styleQuery()}`);
   el("album-count").textContent = `(${albums.length})`;
   const ul = el("albums");
   ul.innerHTML = '<li data-id="" class="active">All albums</li>';
@@ -163,6 +195,7 @@ async function loadTracks() {
   if (state.albumId) params.set("album_id", state.albumId);
   if (state.tag)     params.set("tag", state.tag);
   if (state.filter)  params.set("filter", state.filter);
+  state.styles.forEach(s => params.append("style", s));
 
   const data = await apiFetch(`/api/tracks?${params}`);
   renderTracks(data);
@@ -178,7 +211,7 @@ function renderTracks({ tracks, total, page, per_page }) {
   container.innerHTML = "";
 
   if (!tracks.length) {
-    const filtered = state.q || state.albumId || state.tag || state.filter;
+    const filtered = state.q || state.albumId || state.tag || state.filter || state.styles.size;
     const label = media === "cd" ? "CDs" : "vinyl";
     container.innerHTML = filtered
       ? "<p>No tracks found.</p>"
@@ -338,6 +371,8 @@ async function openModal(trackId) {
     link.classList.add("hidden");
   }
 
+  el("modal-styles").textContent = (t.style_list || []).join(" · ");
+
   const tagsArr = t.theme_tags ? JSON.parse(t.theme_tags) : [];
   el("modal-tags").innerHTML = tagsArr
     .map(tag => `<span class="tag-pill">${escHtml(tag)}</span>`)
@@ -434,7 +469,7 @@ document.querySelectorAll(".sidebar-tab-btn").forEach(btn => {
 // ── Filter chips ─────────────────────────────
 
 function updateResetBtn() {
-  const active = state.filter || state.tag || state.albumId;
+  const active = state.filter || state.tag || state.albumId || state.styles.size;
   el("btn-reset-filters").classList.toggle("hidden", !active);
 }
 
@@ -459,7 +494,10 @@ el("btn-reset-filters").addEventListener("click", () => {
   state.filter = null;
   state.tag = null;
   state.albumId = null;
+  state.styles.clear();
   state.page = 1;
+  loadStyles();
+  loadAlbums();
   document.querySelectorAll(".filter-chip").forEach(c => c.classList.remove("active"));
   document.querySelectorAll("#tags .tag-pill").forEach(x => x.classList.remove("active"));
   document.querySelectorAll("#albums li").forEach(li => li.classList.toggle("active", li.dataset.id === ""));
@@ -600,6 +638,7 @@ function pollJob(jobId) {
         loadTracks();
         loadTags();
         loadAlbums();
+        loadStyles();
       } else if (job.status === "stopped") {
         clearInterval(jobPollTimer);
         showJobBanner("Stopped", "stopped");
@@ -1286,7 +1325,7 @@ document.querySelectorAll(".media-switch button").forEach(btn => {
 // ── Init ──────────────────────────────────────
 
 (async () => {
-  await Promise.all([loadStats(), loadAlbums(), loadTags(), loadLists()]);
+  await Promise.all([loadStats(), loadAlbums(), loadTags(), loadStyles(), loadLists()]);
   loadThemes();
   await loadTracks();
 

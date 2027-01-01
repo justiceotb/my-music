@@ -80,6 +80,27 @@ def index():
 # API - data
 # ──────────────────────────────────────────────
 
+def _style_clause(styles: list) -> str:
+    """Albums (alias a) having any of the given styles. Pair with params=styles."""
+    marks = ",".join("?" * len(styles))
+    return ("EXISTS (SELECT 1 FROM album_styles s WHERE s.album_id = a.discogs_id "
+            f"AND s.kind = 'style' AND s.name IN ({marks}))")
+
+
+@app.route("/api/styles")
+def api_styles():
+    """Styles in the current collection with the number of albums in each."""
+    conn = get_connection(DB_PATH)
+    rows = conn.execute(
+        "SELECT s.name, COUNT(*) AS count FROM album_styles s "
+        "JOIN albums a ON a.discogs_id = s.album_id "
+        f"WHERE s.kind = 'style' AND {media_clause(_media())} "
+        "GROUP BY s.name ORDER BY count DESC, s.name COLLATE NOCASE"
+    ).fetchall()
+    conn.close()
+    return jsonify([dict(r) for r in rows])
+
+
 @app.route("/api/albums")
 def api_albums():
     sort = request.args.get("sort", "artist")
@@ -88,10 +109,14 @@ def api_albums():
         "album":  "title COLLATE NOCASE",
         "year":   "year, artists_sort COLLATE NOCASE",
     }.get(sort, "artists_sort COLLATE NOCASE, year")
+    styles = request.args.getlist("style")
+    where = media_clause(_media())
+    if styles:
+        where += f" AND {_style_clause(styles)}"
     conn = get_connection(DB_PATH)
     rows = conn.execute(
-        f"SELECT discogs_id, title, year, artists_sort FROM albums a "
-        f"WHERE {media_clause(_media())} ORDER BY {order}"
+        f"SELECT discogs_id, title, year, artists_sort FROM albums a WHERE {where} ORDER BY {order}",
+        styles,
     ).fetchall()
     conn.close()
     return jsonify([dict(r) for r in rows])
@@ -130,6 +155,11 @@ def api_tracks():
 
     clauses = [media_clause(_media())]
     params: list = []
+
+    styles = request.args.getlist("style")
+    if styles:
+        clauses.append(_style_clause(styles))
+        params.extend(styles)
 
     if album_id:
         clauses.append("t.album_id = ?")
@@ -230,6 +260,10 @@ def api_track(track_id: int):
         conn.close()
         return jsonify({"error": "Not found"}), 404
     result = dict(row)
+    result["style_list"] = [r["name"] for r in conn.execute(
+        "SELECT name FROM album_styles WHERE album_id = ? AND kind = 'style' ORDER BY name",
+        (row["album_id"],),
+    )]
     artist = row["artists_sort"] or row["artists"] or ""
     singles_rows = conn.execute(
         "SELECT DISTINCT single_title, aside, bsides, side, year FROM track_singles WHERE track_id = ? ORDER BY year",
