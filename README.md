@@ -1,10 +1,13 @@
-﻿# My Music Meaning — v0.12.0
+﻿# My Music Meaning — v0.13.0
 
 A local, searchable database of vinyl records and CDs enriched with lyrics and AI-generated thematic summaries. Built with Python, SQLite, Flask, and Docker.
 
 ## Features
 
 - Imports your Discogs collection into a SQLite database (incremental - safe to re-run)
+- **Update library**: one button imports new records, fetches lyrics, summarises (Ollama) and finds singles, with stage and progress; only one library job runs at a time. Set `AUTO_UPDATE_HOUR` (0-23, UTC in Docker) to run it daily
+- **Removed records**: records that have left your Discogs collection are listed in Maintenance and deleted only when you confirm
+- **Recently added** sort, based on the date each record joined your collection
 - **Style filter**: Discogs styles (and genres) are stored one per row; pick any number of styles in the sidebar to filter albums and tracks. Run *Sync Discogs* once after upgrading to load styles, covers and date-added for records you already have
 - **Separate Vinyl and CD views**: a switch in the header shows one collection at a time, including its albums, tracks, tags, counts and list contents; the choice is remembered in the browser. A release is a CD when its Discogs format includes CD, CDr or SACD; everything else is under Vinyl, and mixed vinyl + CD releases appear in both
 - Fetches lyrics via syncedlyrics (lrclib, netease) for every track — no API token required; lrclib timeout increased to 30s
@@ -28,6 +31,7 @@ A local, searchable database of vinyl records and CDs enriched with lyrics and A
 my-music/
 ├── db.py                 # Shared DB helpers (schema, connection, transactions)
 ├── import_discogs.py     # Discogs → SQLite importer
+├── update_library.py     # Import, lyrics, summaries and singles in one run
 ├── fetch_lyrics_synced.py  # syncedlyrics fetcher - lrclib/netease, no token required
 ├── fetch_singles.py      # Discogs single-release finder — records b-sides for album tracks
 ├── summarise.py          # AI thematic summariser (Ollama or Claude)
@@ -146,6 +150,7 @@ Point Portainer at `docker-compose.yml` and stack it from there.
 | `ANTHROPIC_API_KEY` | Claude mode only | Anthropic API key |
 | `OLLAMA_HOST` | No | Ollama URL (default `http://host.docker.internal:11434`) |
 | `OLLAMA_MODEL` | No | Ollama model name (default `llama3`) |
+| `AUTO_UPDATE_HOUR` | No | Hour (0-23, UTC in Docker) for a daily library update; unset turns it off |
 | `DB_PATH` | No | SQLite path inside container (default `music.db`; Docker uses `/app/data/music.db`) |
 | `TUNNEL_TOKEN` | Cloudflare only | Cloudflare Tunnel token; only used if the optional `cloudflared` service is enabled in `docker-compose.yml` |
 

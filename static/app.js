@@ -521,13 +521,16 @@ el("album-sort-select").addEventListener("change", e => {
 // ── Actions ───────────────────────────────────
 
 function startJob(jobId, fetchFn) {
-  currentJobId = jobId;
   fetchFn().then(() => {
-    sessionStorage.setItem("jobId", jobId);
+    currentJobId = jobId;
     showJobBanner("Running…");
     pollJob(jobId);
   }).catch(err => alert(`Error: ${err.message}`));
 }
+
+el("btn-update").addEventListener("click", () => {
+  startJob("update", () => apiFetch("/api/update", { method: "POST" }));
+});
 
 el("btn-sync").addEventListener("click", e => {
   e.preventDefault();
@@ -616,9 +619,17 @@ function updateJobOutput(text) {
   out.textContent = text || "";
   out.scrollTop = out.scrollHeight;
 
-  // Extract last meaningful line as the current step indicator
+  // Show the stage and count when the job reports them, else its latest line.
   const lines = (text || "").split("\n").map(l => l.trim()).filter(Boolean);
-  el("job-current-step").textContent = lines.length ? lines[lines.length - 1] : "";
+  let stage = "", count = "";
+  lines.forEach(l => {
+    const s = l.match(/^== (.*) ==$/);
+    if (s) { stage = s[1]; count = ""; }
+    const c = l.match(/^\[(\d+)\/(\d+)\]/);
+    if (c) count = `${c[1]} of ${c[2]}`;
+  });
+  el("job-current-step").textContent =
+    [stage, count].filter(Boolean).join(" — ") || lines[lines.length - 1] || "";
 }
 
 function pollJob(jobId) {
@@ -648,9 +659,7 @@ function pollJob(jobId) {
         showJobBanner("Job failed", "error");
         updateJobOutput(job.output || "(no output)");
       } else if (job.status === "not_started") {
-        // The server restarted and forgot the job.
-        sessionStorage.removeItem("jobId");
-        hideJobBanner();
+        hideJobBanner();   // the server restarted and forgot the job
       }
     } catch (_) {}
   }, 2000);
@@ -662,10 +671,7 @@ el("job-stop").addEventListener("click", () => {
   }
 });
 
-el("job-dismiss").addEventListener("click", () => {
-  sessionStorage.removeItem("jobId");
-  hideJobBanner();
-});
+el("job-dismiss").addEventListener("click", () => hideJobBanner());
 
 // ── Debug view ────────────────────────────────
 
@@ -677,6 +683,30 @@ function showDebugView() {
   document.querySelector(".layout").classList.add("hidden");
   el("btn-debug").classList.add("active");
   loadDebugHealth();
+  loadRemoved();
+}
+
+async function loadRemoved() {
+  const box = el("removed-list");
+  try {
+    const albums = await apiFetch("/api/removed");
+    box.innerHTML = albums.length ? "" : "<p class='muted'>Nothing to review.</p>";
+    albums.forEach(a => {
+      const row = document.createElement("div");
+      row.className = "tag-merge-row";
+      const name = `${a.artists_sort || ""} - ${a.title} (${a.year || "?"})`;
+      row.innerHTML = `<span>${escHtml(name)}</span><button class="outline secondary">Delete from app</button>`;
+      row.querySelector("button").addEventListener("click", async () => {
+        if (!confirm(`Delete "${name}", its lyrics, summaries and list entries? This cannot be undone.`)) return;
+        await apiFetch(`/api/removed/${a.discogs_id}`, { method: "DELETE" });
+        loadRemoved();
+        loadStats();
+      });
+      box.appendChild(row);
+    });
+  } catch (err) {
+    box.innerHTML = `<p class="muted">Failed to load: ${escHtml(err.message)}</p>`;
+  }
 }
 
 function hideDebugView() {
@@ -1330,7 +1360,7 @@ document.querySelectorAll(".media-switch button").forEach(btn => {
   await loadTracks();
 
   // Keep following a job that was running before a reload.
-  const runningJob = sessionStorage.getItem("jobId");
+  const { job_id: runningJob } = await apiFetch("/api/jobs/active");
   if (runningJob) {
     currentJobId = runningJob;
     showJobBanner("Running…");

@@ -17,6 +17,8 @@
       OLLAMA_HOST: ${OLLAMA_HOST:-http://host.docker.internal:11434}
       OLLAMA_MODEL: ${OLLAMA_MODEL:-llama3}
       DB_PATH: /app/data/music.db
+      # Optional: run "Update library" every day at this hour (0-23, container time is UTC)
+      AUTO_UPDATE_HOUR: ${AUTO_UPDATE_HOUR:-}
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:5000/')"]
