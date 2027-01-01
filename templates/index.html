@@ -1,4 +1,4 @@
-﻿<!DOCTYPE html>
+<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
@@ -11,7 +11,7 @@
 <body>
   <header class="container-fluid">
     <nav>
-      <ul><li><img src="/static/mmm.png" alt="My Music Means" style="height:4rem;vertical-align:middle;" /></li></ul>
+      <ul><li><a href="/" id="home-link"><img src="/static/mmm.png" alt="My Music Means" style="height:4rem;vertical-align:middle;" /></a></li></ul>
       <ul>
         <li>
           <div class="media-switch" role="group" aria-label="Collection">
@@ -21,25 +21,8 @@
         </li>
         <li id="stats-display" class="stats-text"></li>
         <li><small class="version-badge">v{{ version }}</small></li>
-        <li>
-          <button id="btn-debug" class="debug-toggle outline secondary" title="Debug &amp; Maintenance" aria-label="Debug">⚙</button>
-        </li>
         <li><button id="btn-update" class="outline secondary">Update library</button></li>
-        <li>
-          <details class="dropdown">
-            <summary role="button" class="secondary outline">Actions</summary>
-            <ul>
-              <li><a href="#" id="btn-sync">Sync Discogs</a></li>
-              <li><a href="#" id="btn-enrich">Enrich missing data from Discogs</a></li>
-              <li><a href="#" id="btn-lyrics-new">Fetch lyrics for new songs</a></li>
-              <li><a href="#" id="btn-lyrics-failed">Fetch lyrics for previously failed</a></li>
-              <li><a href="#" id="btn-lyrics-all">Fetch lyrics for all (retry)</a></li>
-              <li><a href="#" id="btn-summarise-ollama">Summarise</a></li>
-              <li><a href="#" id="btn-backfill-casual">Backfill casual lines</a></li>
-              <li><a href="#" id="btn-fetch-singles">Fetch singles data</a></li>
-            </ul>
-          </details>
-        </li>
+        <li><button id="btn-debug" class="debug-toggle outline secondary" title="Maintenance" aria-label="Maintenance">⚙</button></li>
       </ul>
     </nav>
   </header>
@@ -47,20 +30,87 @@
   <div id="job-banner" class="container-fluid job-banner hidden">
     <div class="job-banner-header">
       <span id="job-message"></span>
-      <button id="job-stop" class="secondary outline" style="margin:0;padding:0.2rem 0.75rem;font-size:0.8rem">Stop</button>
-      <button id="job-dismiss" class="secondary outline hidden" style="margin:0;padding:0.2rem 0.75rem;font-size:0.8rem">Dismiss</button>
+      <button id="job-stop" class="secondary outline">Stop</button>
+      <button id="job-dismiss" class="secondary outline hidden">Dismiss</button>
     </div>
     <div id="job-current-step" class="job-current-step"></div>
-    <pre id="job-output" class="job-output"></pre>
+    <details><summary>Log</summary><pre id="job-output" class="job-output"></pre></details>
   </div>
 
   <main class="container-fluid">
 
-    <!-- Debug / maintenance view (hidden by default) -->
-    <div id="debug-view" class="hidden">
+    <div id="browse-bar">
+      <div class="view-tabs">
+        <button type="button" data-view="albums">Albums</button>
+        <button type="button" data-view="songs">Songs</button>
+        <button type="button" data-view="lists">Lists</button>
+      </div>
+      <div id="filter-bar">
+        <input type="search" id="search" placeholder="Search artist, album, title, lyrics…" aria-label="Search" />
+        <div class="facets">
+          <details class="facet"><summary>Style</summary><div class="facet-panel" id="facet-style"></div></details>
+          <details class="facet"><summary>Decade</summary><div class="facet-panel" id="facet-decade"></div></details>
+          <details class="facet"><summary>Format</summary><div class="facet-panel" id="facet-format"></div></details>
+          <details class="facet">
+            <summary>Tag</summary>
+            <div class="facet-panel">
+              <select id="theme-filter" class="hidden" aria-label="Tag theme"><option value="">All themes</option></select>
+              <input type="search" id="tag-search" placeholder="Find a tag…" aria-label="Find a tag" />
+              <div id="facet-tag"></div>
+            </div>
+          </details>
+          <details class="facet"><summary>More</summary><div class="facet-panel" id="facet-filter"></div></details>
+          <label class="sort-label">Sort:
+            <select id="sort-select">
+              <option value="artist">Artist</option>
+              <option value="album">Album</option>
+              <option value="year">Year</option>
+              <option value="song">Song</option>
+              <option value="added">Recently added</option>
+            </select>
+          </label>
+        </div>
+      </div>
+      <div id="pills"></div>
+    </div>
+
+    <div id="result-info"></div>
+
+    <div id="albums-view" class="view album-grid"></div>
+    <div id="album-view" class="view"></div>
+    <div id="songs-view" class="view">
+      <div id="tracks"></div>
+      <div id="pagination"></div>
+    </div>
+
+    <div id="lists-view" class="view">
+      <form id="new-list-form" class="new-list-form">
+        <input type="text" id="new-list-name" placeholder="New list name…" aria-label="New list name" />
+        <button type="submit">Create list</button>
+      </form>
+      <ul id="lists-index"></ul>
+    </div>
+
+    <div id="list-view" class="view">
+      <div class="list-detail-header">
+        <button id="btn-list-back" class="outline secondary">← Lists</button>
+        <h2 id="list-detail-title" class="list-detail-title"></h2>
+        <button id="btn-list-rename" class="outline secondary">Rename</button>
+        <button id="btn-list-delete" class="outline secondary">Delete</button>
+      </div>
+      <div class="list-sort-bar">
+        <span class="list-sort-label">Sort:</span>
+        <button class="list-sort-btn active" data-list-sort="added">Added order</button>
+        <button class="list-sort-btn" data-list-sort="title">Song title A–Z</button>
+        <button class="list-sort-btn" data-list-sort="album">Album A–Z</button>
+      </div>
+      <div id="list-detail-tracks"></div>
+    </div>
+
+    <div id="maintenance-view" class="view">
       <div class="debug-header">
         <button id="btn-debug-back" class="outline secondary">← Library</button>
-        <h2>Debug &amp; Maintenance</h2>
+        <h2>Maintenance</h2>
       </div>
 
       <section class="debug-section">
@@ -160,129 +210,6 @@
         </div>
         <div id="tag-group-results"></div>
       </section>
-    </div>
-
-    <button id="sidebar-toggle" class="sidebar-toggle outline secondary" aria-expanded="false">
-      Filters <span class="sidebar-toggle-arrow">▾</span>
-    </button>
-
-    <div class="layout">
-
-      <!-- Sidebar -->
-      <aside id="sidebar">
-        <input type="search" id="search" placeholder="Search artist, album, title, lyrics…" />
-
-        <div class="sidebar-tabs">
-          <div class="sidebar-tab-bar">
-            <button class="sidebar-tab-btn active" data-tab="tags">Tags</button>
-            <button class="sidebar-tab-btn" data-tab="styles">Styles</button>
-            <button class="sidebar-tab-btn" data-tab="albums">Albums</button>
-            <button class="sidebar-tab-btn" data-tab="lists">Lists</button>
-          </div>
-
-          <div class="sidebar-tab-panel" data-panel="tags">
-            <div id="theme-filter-row" class="theme-filter-row hidden">
-              <select id="theme-filter">
-                <option value="">All themes</option>
-              </select>
-            </div>
-            <div id="tags-header">
-              <span id="tags-total"></span>
-              <div id="tags-sort-btns">
-                <button class="tags-sort active" data-sort="count-desc">Count ↓</button>
-                <button class="tags-sort" data-sort="count-asc">Count ↑</button>
-                <button class="tags-sort" data-sort="alpha">A–Z</button>
-              </div>
-            </div>
-            <div id="tags"></div>
-          </div>
-
-          <div class="sidebar-tab-panel hidden" data-panel="styles">
-            <div id="styles"></div>
-          </div>
-
-          <div class="sidebar-tab-panel hidden" data-panel="albums">
-            <div class="album-list-header">
-              <span id="album-count"></span>
-              <label class="sort-label">
-                Sort:
-                <select id="album-sort-select">
-                  <option value="artist">Artist</option>
-                  <option value="album">Album</option>
-                  <option value="year">Year</option>
-                  <option value="added">Recently added</option>
-                </select>
-              </label>
-            </div>
-            <ul id="albums"></ul>
-          </div>
-
-          <div class="sidebar-tab-panel hidden" data-panel="lists">
-            <div class="lists-header">
-              <button id="btn-new-list" class="outline" style="font-size:0.8rem;padding:0.2rem 0.75rem;margin:0">+ New list</button>
-            </div>
-            <div id="new-list-form" class="new-list-form hidden">
-              <input type="text" id="new-list-name" placeholder="List name…" style="margin:0;font-size:0.85rem" />
-              <div class="new-list-form-btns">
-                <button id="btn-new-list-save" style="font-size:0.8rem;padding:0.2rem 0.75rem;margin:0">Create</button>
-                <button id="btn-new-list-cancel" class="outline secondary" style="font-size:0.8rem;padding:0.2rem 0.75rem;margin:0">Cancel</button>
-              </div>
-            </div>
-            <ul id="lists-sidebar"></ul>
-          </div>
-        </div>
-      </aside>
-
-      <!-- Track list -->
-      <section id="content">
-        <div id="track-list-view">
-          <div class="content-toolbar">
-            <div id="result-info"></div>
-            <label class="sort-label">
-              Sort:
-              <select id="sort-select">
-                <option value="artist">Artist</option>
-                <option value="album">Album</option>
-                <option value="song">Song</option>
-                <option value="added">Recently added</option>
-              </select>
-            </label>
-          </div>
-          <div class="filter-chips">
-            <span class="tag-pill filter-chip" data-filter="has_lyrics">Has lyrics</span>
-            <span class="tag-pill filter-chip" data-filter="no_lyrics">No lyrics</span>
-            <span class="tag-pill filter-chip" data-filter="has_tags">Tagged</span>
-            <span class="tag-pill filter-chip" data-filter="owned_singles">Owned singles</span>
-            <span class="tag-pill filter-chip" data-filter="released_as_single">Released as single</span>
-            <button id="btn-reset-filters" class="reset-filters-btn hidden">× Reset filters</button>
-          </div>
-          <div id="tracks"></div>
-          <div id="pagination"></div>
-        </div>
-
-        <!-- List detail view -->
-        <div id="list-detail-view" class="hidden">
-          <div class="list-detail-header">
-            <button id="btn-list-back" class="outline secondary" style="font-size:0.85rem;padding:0.25rem 0.75rem;margin:0">← All tracks</button>
-            <h2 id="list-detail-title" class="list-detail-title"></h2>
-            <button id="btn-list-rename" class="outline secondary" title="Rename list" style="font-size:0.8rem;padding:0.2rem 0.6rem;margin:0">✏</button>
-            <button id="btn-list-delete" class="outline secondary" title="Delete list" style="font-size:0.8rem;padding:0.2rem 0.6rem;margin:0;color:#dc2626;border-color:#dc2626">🗑</button>
-          </div>
-          <div id="list-rename-form" class="list-rename-form hidden">
-            <input type="text" id="list-rename-input" style="margin:0;font-size:0.9rem" />
-            <button id="btn-list-rename-save" style="font-size:0.8rem;padding:0.2rem 0.75rem;margin:0">Save</button>
-            <button id="btn-list-rename-cancel" class="outline secondary" style="font-size:0.8rem;padding:0.2rem 0.75rem;margin:0">Cancel</button>
-          </div>
-          <div class="list-sort-bar">
-            <span class="list-sort-label">Sort:</span>
-            <button class="list-sort-btn active" data-list-sort="added">Added order</button>
-            <button class="list-sort-btn" data-list-sort="title">Song title A–Z</button>
-            <button class="list-sort-btn" data-list-sort="album">Album A–Z</button>
-          </div>
-          <div id="list-detail-tracks"></div>
-        </div>
-      </section>
-
     </div>
   </main>
 

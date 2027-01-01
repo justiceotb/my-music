@@ -128,6 +128,100 @@ def api_styles():
     return jsonify([dict(r) for r in rows])
 
 
+# Discogs format tokens offered as a filter.
+FORMATS = ["LP", '12"', '10"', '7"', "EP", "Single", "Compilation"]
+
+_TRACK_FILTERS = {
+    "has_lyrics": "(t.lyrics IS NOT NULL AND t.lyrics_source NOT IN ('not_found', 'error'))",
+    "no_lyrics": "(t.lyrics_source IN ('not_found', 'error') OR t.lyrics_source IS NULL)",
+    "has_tags": "(t.theme_tags IS NOT NULL AND t.theme_tags != '[]')",
+    "owned_singles": "a.format LIKE '%Single%'",
+    "released_as_single": "EXISTS (SELECT 1 FROM track_singles s WHERE s.track_id = t.id)",
+}
+
+
+def _album_filters() -> tuple[list, list]:
+    """Conditions on albums (alias a) from the request: media, style, decade, format."""
+    clauses, params = [media_clause(_media())], []
+    styles = request.args.getlist("style")
+    if styles:
+        clauses.append(_style_clause(styles))
+        params.extend(styles)
+    decade = request.args.get("decade", type=int)
+    if decade:
+        clauses.append("a.year BETWEEN ? AND ?")
+        params.extend([decade, decade + 9])
+    fmt = request.args.get("format")
+    if fmt in FORMATS:
+        clauses.append("(' ' || COALESCE(a.format, '') || ' ') LIKE ?")
+        params.append(f"% {fmt} %")
+    return clauses, params
+
+
+def _track_filters() -> tuple[list, list]:
+    """Conditions on tracks (alias t, joined to albums a): search, tag, status."""
+    clauses, params = [], []
+    q = (request.args.get("q") or "").strip()
+    if q:
+        columns = ("t.title", "t.artists", "a.title", "a.artists_sort", "t.lyrics", "t.summary")
+        clauses.append("(" + " OR ".join(f"{c} LIKE ?" for c in columns) + ")")
+        params.extend([f"%{q}%"] * len(columns))
+    tag = (request.args.get("tag") or "").strip()
+    if tag:
+        # theme_tags is a JSON array stored as text; LIKE is good enough for tags
+        clauses.append("t.theme_tags LIKE ?")
+        params.append(f'%"{tag}"%')
+    status = _TRACK_FILTERS.get((request.args.get("filter") or "").strip())
+    if status:
+        clauses.append(status)
+    return clauses, params
+
+
+@app.route("/api/facets")
+def api_facets():
+    """Decades and formats present in the current collection, with album counts."""
+    conn = get_connection(DB_PATH)
+    rows = conn.execute(
+        f"SELECT year, format FROM albums a WHERE {media_clause(_media())}"
+    ).fetchall()
+    conn.close()
+    decades: dict[int, int] = {}
+    formats = dict.fromkeys(FORMATS, 0)
+    for row in rows:
+        if row["year"]:
+            decade = row["year"] // 10 * 10
+            decades[decade] = decades.get(decade, 0) + 1
+        padded = f" {row['format'] or ''} "
+        for fmt in FORMATS:
+            formats[fmt] += f" {fmt} " in padded
+    return jsonify({
+        "decades": [{"name": d, "count": c} for d, c in sorted(decades.items())],
+        "formats": [{"name": f, "count": c} for f, c in formats.items() if c],
+    })
+
+
+@app.route("/api/albums/<int:discogs_id>")
+def api_album(discogs_id: int):
+    conn = get_connection(DB_PATH)
+    album = conn.execute("SELECT * FROM albums WHERE discogs_id = ?", (discogs_id,)).fetchone()
+    if not album:
+        conn.close()
+        return jsonify({"error": "Not found"}), 404
+    result = dict(album)
+    result["style_list"] = [r["name"] for r in conn.execute(
+        "SELECT name FROM album_styles WHERE album_id = ? AND kind = 'style' ORDER BY name",
+        (discogs_id,),
+    )]
+    result["tracks"] = [dict(r) for r in conn.execute(
+        """SELECT t.id, t.position, t.title, t.artists, t.summary_casual,
+                  (SELECT GROUP_CONCAT(DISTINCT side) FROM track_singles s WHERE s.track_id = t.id) AS single_sides
+           FROM tracks t WHERE t.album_id = ? ORDER BY t.id""",
+        (discogs_id,),
+    )]
+    conn.close()
+    return jsonify(result)
+
+
 @app.route("/api/albums")
 def api_albums():
     sort = request.args.get("sort", "artist")
@@ -137,14 +231,19 @@ def api_albums():
         "year":   "year, artists_sort COLLATE NOCASE",
         "added":  "COALESCE(date_added, imported_at) DESC",
     }.get(sort, "artists_sort COLLATE NOCASE, year")
-    styles = request.args.getlist("style")
-    where = media_clause(_media())
-    if styles:
-        where += f" AND {_style_clause(styles)}"
+    clauses, params = _album_filters()
+    track_clauses, track_params = _track_filters()
+    if track_clauses:
+        clauses.append(
+            "EXISTS (SELECT 1 FROM tracks t WHERE t.album_id = a.discogs_id AND "
+            + " AND ".join(track_clauses) + ")"
+        )
+        params += track_params
     conn = get_connection(DB_PATH)
     rows = conn.execute(
-        f"SELECT discogs_id, title, year, artists_sort FROM albums a WHERE {where} ORDER BY {order}",
-        styles,
+        "SELECT discogs_id, title, year, artists_sort, cover_url FROM albums a "
+        f"WHERE {' AND '.join(clauses)} ORDER BY {order}",
+        params,
     ).fetchall()
     conn.close()
     return jsonify([dict(r) for r in rows])
@@ -172,49 +271,19 @@ def api_stats():
 @app.route("/api/tracks")
 def api_tracks():
     album_id = request.args.get("album_id", type=int)
-    q = (request.args.get("q") or "").strip()
-    tag = (request.args.get("tag") or "").strip()
-    filter_mode = (request.args.get("filter") or "").strip()
     page = request.args.get("page", 1, type=int)
     sort = request.args.get("sort", "artist")
     per_page = 50
 
     conn = get_connection(DB_PATH)
 
-    clauses = [media_clause(_media())]
-    params: list = []
-
-    styles = request.args.getlist("style")
-    if styles:
-        clauses.append(_style_clause(styles))
-        params.extend(styles)
-
+    clauses, params = _album_filters()
+    track_clauses, track_params = _track_filters()
+    clauses += track_clauses
+    params += track_params
     if album_id:
         clauses.append("t.album_id = ?")
         params.append(album_id)
-
-    if q:
-        clauses.append(
-            "(t.title LIKE ? OR t.artists LIKE ? OR a.title LIKE ? OR t.lyrics LIKE ? OR t.summary LIKE ?)"
-        )
-        like = f"%{q}%"
-        params.extend([like, like, like, like, like])
-
-    if tag:
-        # theme_tags is a JSON array stored as text; LIKE is good enough for tags
-        clauses.append("t.theme_tags LIKE ?")
-        params.append(f'%"{tag}"%')
-
-    if filter_mode == "has_lyrics":
-        clauses.append("(t.lyrics IS NOT NULL AND t.lyrics_source NOT IN ('not_found', 'error'))")
-    elif filter_mode == "no_lyrics":
-        clauses.append("(t.lyrics_source IN ('not_found', 'error') OR t.lyrics_source IS NULL)")
-    elif filter_mode == "has_tags":
-        clauses.append("(t.theme_tags IS NOT NULL AND t.theme_tags != '[]')")
-    elif filter_mode == "owned_singles":
-        clauses.append("a.format LIKE '%Single%'")
-    elif filter_mode == "released_as_single":
-        clauses.append("ts.singles_count IS NOT NULL")
 
     where = "WHERE " + " AND ".join(clauses)
 

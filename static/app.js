@@ -1,22 +1,55 @@
-﻿/* app.js - Music collection UI */
+/* app.js - Music collection UI */
 
-const state = {
-  q: "",
-  albumId: null,
-  tag: null,
-  filter: null,
-  page: 1,
-  trackSort: "artist",
-  albumSort: "artist",
-  themeFilter: null,
-  styles: new Set(),
+const FILTERS = {
+  has_lyrics: "Has lyrics", no_lyrics: "No lyrics", has_tags: "Tagged",
+  owned_singles: "Owned singles", released_as_single: "Released as single",
 };
+const VIEWS = ["albums", "album", "songs", "lists", "list", "maintenance"];
 
+// Everything on screen is described by the page address, so reload, Back and bookmarks work.
+let state = readUrl();
 // Which collection is on screen. Vinyl and CD are never shown together.
-const media = localStorage.getItem("media") === "cd" ? "cd" : "vinyl";
+const media = state.media;
+localStorage.setItem("media", media);
 
 let jobPollTimer = null;
 let currentJobId = null;
+
+function readUrl() {
+  const p = new URLSearchParams(location.search);
+  const view = p.get("view");
+  const asked = p.get("media") || localStorage.getItem("media");
+  return {
+    media: asked === "cd" ? "cd" : "vinyl",
+    view: VIEWS.includes(view) ? view : "albums",
+    album: Number(p.get("album")) || null,
+    list: Number(p.get("list")) || null,
+    q: p.get("q") || "",
+    styles: p.getAll("style"),
+    tag: p.get("tag"),
+    decade: p.get("decade"),
+    format: p.get("format"),
+    filter: p.get("filter"),
+    sort: p.get("sort") || "artist",
+    page: Number(p.get("page")) || 1,
+  };
+}
+
+function toUrl(s) {
+  const p = new URLSearchParams({ media: s.media });
+  if (s.view !== "albums") p.set("view", s.view);
+  ["album", "list", "q", "tag", "decade", "format", "filter"].forEach(k => { if (s[k]) p.set(k, s[k]); });
+  s.styles.forEach(v => p.append("style", v));
+  if (s.sort !== "artist") p.set("sort", s.sort);
+  if (s.page > 1) p.set("page", s.page);
+  return `/?${p}`;
+}
+
+function go(changes, { replace = false } = {}) {
+  state = { ...state, page: 1, ...changes };
+  history[replace ? "replaceState" : "pushState"](null, "", toUrl(state));
+  render();
+}
 
 // ── Utility ──────────────────────────────────
 
@@ -27,12 +60,54 @@ function debounce(fn, ms) {
   return (...args) => { clearTimeout(t); t = setTimeout(() => fn(...args), ms); };
 }
 
+function escHtml(str) {
+  return String(str ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+function parseTags(json) {
+  try { return JSON.parse(json) || []; } catch { return []; }
+}
+
 async function apiFetch(url, opts = {}) {
   const target = new URL(url, location.origin);
   target.searchParams.set("media", media);
   const res = await fetch(target, opts);
-  if (!res.ok) throw new Error(await res.text());
+  if (!res.ok) {
+    const body = await res.text();
+    let message = body;
+    try { message = JSON.parse(body).error || body; } catch { /* not JSON */ }
+    throw new Error(message);
+  }
   return res.json();
+}
+
+function sendJson(url, body, method = "POST") {
+  return apiFetch(url, {
+    method,
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+}
+
+function filterQuery() {
+  const p = new URLSearchParams({ sort: state.sort });
+  ["q", "tag", "decade", "format", "filter"].forEach(k => { if (state[k]) p.set(k, state[k]); });
+  state.styles.forEach(v => p.append("style", v));
+  return p;
+}
+
+function hasFilters() {
+  return Boolean(state.q || state.tag || state.decade || state.format || state.filter || state.styles.length);
+}
+
+function emptyMessage() {
+  if (hasFilters()) return "<p>Nothing matches these filters.</p>";
+  const label = media === "cd" ? "CDs" : "vinyl";
+  return `<p>No ${label} yet. Add releases to your Discogs collection, then choose Update library.</p>`;
 }
 
 // ── Stats ─────────────────────────────────────
@@ -40,283 +115,176 @@ async function apiFetch(url, opts = {}) {
 async function loadStats() {
   try {
     const s = await apiFetch("/api/stats");
-    el("stats-display").textContent =
-      `${s.albums} albums · ${s.tracks} tracks · ${s.lyrics_found} lyrics · ${s.summarised} summarised`;
+    el("stats-display").textContent = `${s.albums} albums · ${s.tracks} tracks`;
   } catch (_) {}
 }
 
-// ── Albums sidebar ────────────────────────────
+// ── Rendering ─────────────────────────────────
 
-async function loadStyles() {
-  const container = el("styles");
-  try {
-    const styles = await apiFetch("/api/styles");
-    container.innerHTML = styles.length ? "" : "<p><small>No styles yet. Run Sync Discogs to load them.</small></p>";
-    styles.forEach(({ name, count }) => {
-      const btn = document.createElement("button");
-      btn.type = "button";
-      btn.className = "tag-pill";
-      btn.textContent = `${name} (${count})`;
-      btn.setAttribute("aria-pressed", String(state.styles.has(name)));
-      btn.classList.toggle("active", state.styles.has(name));
-      btn.addEventListener("click", () => {
-        if (!state.styles.delete(name)) state.styles.add(name);
-        btn.classList.toggle("active", state.styles.has(name));
-        btn.setAttribute("aria-pressed", String(state.styles.has(name)));
-        state.page = 1;
-        state.albumId = null;
-        updateResetBtn();
-        loadAlbums();
-        loadTracks();
-      });
-      container.appendChild(btn);
-    });
-  } catch (_) {}
-}
+let renderSeq = 0;   // a slow response must not overwrite a newer view
 
-function styleQuery() {
-  return [...state.styles].map(s => `&style=${encodeURIComponent(s)}`).join("");
-}
-
-async function loadAlbums() {
-  const albums = await apiFetch(`/api/albums?sort=${state.albumSort}${styleQuery()}`);
-  el("album-count").textContent = `(${albums.length})`;
-  const ul = el("albums");
-  ul.innerHTML = '<li data-id="" class="active">All albums</li>';
-  albums.forEach(a => {
-    const li = document.createElement("li");
-    li.dataset.id = a.discogs_id;
-    const artist = a.artists_sort ? `${a.artists_sort} - ` : "";
-    li.textContent = `${artist}${a.title} (${a.year || "?"})`;
-    ul.appendChild(li);
+async function render() {
+  const seq = ++renderSeq;
+  const view = state.view;
+  document.querySelectorAll(".view").forEach(v => v.classList.toggle("hidden", v.id !== `${view}-view`));
+  const browsing = view === "albums" || view === "songs";
+  el("filter-bar").classList.toggle("hidden", !browsing);
+  el("pills").classList.toggle("hidden", !browsing);
+  el("browse-bar").classList.toggle("hidden", view === "maintenance");
+  el("result-info").textContent = "";
+  document.querySelectorAll(".view-tabs button").forEach(b => {
+    const current = b.dataset.view === view || b.dataset.view === { album: "albums", list: "lists" }[view];
+    if (current) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current");
   });
-  ul.onclick = e => {
-    const li = e.target.closest("li");
-    if (!li) return;
-    ul.querySelectorAll("li").forEach(x => x.classList.remove("active"));
-    li.classList.add("active");
-    state.albumId = li.dataset.id ? Number(li.dataset.id) : null;
-    state.page = 1;
-    updateResetBtn();
-    loadTracks();
-  };
-}
+  el("btn-debug").classList.toggle("active", view === "maintenance");
+  if (el("search").value.trim() !== state.q) el("search").value = state.q;
+  el("sort-select").value = state.sort;
+  el("sort-select").querySelector('[value="song"]').disabled = view === "albums";
+  renderPills();
+  renderFacets();
 
-// ── Tag cloud ─────────────────────────────────
-
-let allTags = [];
-let tagsSort = "count-desc";
-
-function renderTags() {
-  const container = el("tags");
-  container.innerHTML = "";
-
-  const sorted = [...allTags].sort((a, b) => {
-    if (tagsSort === "count-asc")  return a.count - b.count;
-    if (tagsSort === "alpha")      return a.tag.localeCompare(b.tag);
-    return b.count - a.count; // count-desc default
-  });
-
-  sorted.forEach(({ tag, count }) => {
-    const span = document.createElement("span");
-    span.className = "tag-pill";
-    if (state.tag === tag) span.classList.add("active");
-    span.textContent = `${tag} (${count})`;
-    span.addEventListener("click", () => {
-      if (state.tag === tag) {
-        state.tag = null;
-        span.classList.remove("active");
-      } else {
-        container.querySelectorAll(".tag-pill").forEach(x => x.classList.remove("active"));
-        state.tag = tag;
-        span.classList.add("active");
-      }
-      state.page = 1;
-      updateResetBtn();
-      loadTracks();
-    });
-    container.appendChild(span);
-  });
-}
-
-async function loadTags() {
   try {
-    allTags = await apiFetch("/api/tags");
-    const total = el("tags-total");
-    if (total) total.textContent = `${allTags.length} unique tags`;
-
-    document.querySelectorAll(".tags-sort").forEach(btn => {
-      btn.addEventListener("click", () => {
-        tagsSort = btn.dataset.sort;
-        document.querySelectorAll(".tags-sort").forEach(b => b.classList.remove("active"));
-        btn.classList.add("active");
-        renderTags();
-      });
-    });
-
-    renderTags();
-  } catch (_) {}
-}
-
-async function loadThemes() {
-  try {
-    const themes = await apiFetch("/api/themes");
-    if (!themes.length) return;
-
-    const sel = el("theme-filter");
-    themes.forEach(({ theme, tag_count }) => {
-      const opt = document.createElement("option");
-      opt.value = theme;
-      opt.textContent = `${theme} (${tag_count})`;
-      sel.appendChild(opt);
-    });
-    el("theme-filter-row").classList.remove("hidden");
-
-    sel.addEventListener("change", async () => {
-      state.themeFilter = sel.value || null;
-      const url = state.themeFilter
-        ? `/api/tags?theme=${encodeURIComponent(state.themeFilter)}`
-        : "/api/tags";
-      try {
-        allTags = await apiFetch(url);
-        const total = el("tags-total");
-        if (total) total.textContent = `${allTags.length} unique tags`;
-        renderTags();
-      } catch (_) {}
-    });
-  } catch (_) {}
-}
-
-// ── Tracks ────────────────────────────────────
-
-async function loadTracks() {
-  const params = new URLSearchParams({ page: state.page, sort: state.trackSort });
-  if (state.q)       params.set("q", state.q);
-  if (state.albumId) params.set("album_id", state.albumId);
-  if (state.tag)     params.set("tag", state.tag);
-  if (state.filter)  params.set("filter", state.filter);
-  state.styles.forEach(s => params.append("style", s));
-
-  const data = await apiFetch(`/api/tracks?${params}`);
-  renderTracks(data);
-}
-
-function renderTracks({ tracks, total, page, per_page }) {
-  const pages = Math.ceil(total / per_page);
-  el("result-info").textContent = pages > 1
-    ? `${total} tracks found — page ${page} of ${pages}`
-    : `${total} tracks found`;
-
-  const container = el("tracks");
-  container.innerHTML = "";
-
-  if (!tracks.length) {
-    const filtered = state.q || state.albumId || state.tag || state.filter || state.styles.size;
-    const label = media === "cd" ? "CDs" : "vinyl";
-    container.innerHTML = filtered
-      ? "<p>No tracks found.</p>"
-      : `<p>No ${label} yet. Add releases to your Discogs collection, then choose Actions → Sync Discogs.</p>`;
-    el("pagination").innerHTML = "";
-    return;
+    if (view === "albums") await renderAlbums(seq);
+    else if (view === "album") await renderAlbum(seq);
+    else if (view === "songs") await renderSongs(seq);
+    else if (view === "lists") await renderLists(seq);
+    else if (view === "list") await renderList(seq);
+    else { loadDebugHealth(); loadRemoved(); }
+  } catch (err) {
+    if (seq === renderSeq) el("result-info").textContent = `Could not load: ${err.message}`;
   }
+}
 
-  tracks.forEach(t => {
-    const card = document.createElement("article");
-    card.className = "track-card";
-    card.dataset.id = t.id;
+function coverHtml(album) {
+  const initials = (album.title || "?").slice(0, 2).toUpperCase();
+  const img = album.cover_url
+    ? `<img src="${escHtml(album.cover_url)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()">`
+    : "";
+  return `<span class="cover">${escHtml(initials)}${img}</span>`;
+}
 
-    const tagsHtml = t.theme_tags
-      ? JSON.parse(t.theme_tags).map(tag =>
-          `<span class="tag-pill" data-tag="${tag}">${tag}</span>`
-        ).join("")
-      : "";
-
-    const lyricsBadge = t.lyrics_source && !["not_found", "error"].includes(t.lyrics_source)
-      ? '<span class="badge badge-found">lyrics</span>'
-      : (t.lyrics_source === "not_found" || t.lyrics_source === "error")
-        ? '<span class="badge badge-missing">no lyrics</span>'
-        : "";
-
-    const aiBadge = t.ai_processed_at
-      ? '<span class="badge badge-ai">summarised</span>'
-      : "";
-
-    const tagsBadge = t.theme_tags && JSON.parse(t.theme_tags).length
-      ? '<span class="badge badge-tags">tags</span>'
-      : "";
-
-    const isOwnedSingle = t.album_format && t.album_format.includes("Single");
-    let ownedSingleBadge = "";
-    if (isOwnedSingle && t.position) {
-      if (t.position.toUpperCase().startsWith("A"))
-        ownedSingleBadge = '<span class="badge badge-aside">A-side</span>';
-      else if (t.position.toUpperCase().startsWith("B"))
-        ownedSingleBadge = '<span class="badge badge-bside">B-side</span>';
-    }
-
-    let releasedAsSingleBadge = "";
-    if (t.singles_count) {
-      const sides = (t.singles_sides || "").split("|||").filter(Boolean);
-      const hasA = sides.includes("A");
-      const hasB = sides.includes("B");
-      if (hasA) releasedAsSingleBadge += '<span class="badge badge-aside">A-side single</span>';
-      if (hasB) releasedAsSingleBadge += '<span class="badge badge-bside">B-side single</span>';
-      if (!hasA && !hasB) releasedAsSingleBadge = '<span class="badge badge-released-single">released as single</span>';
-    }
-
-    const inListBadge = t.in_list ? '<span class="badge badge-list">in list</span>' : "";
-
-    let bsidesHtml = "";
-    if (t.singles_bsides) {
-      const allBsides = [...new Set(t.singles_bsides.split("|||")
-        .flatMap(s => { try { return JSON.parse(s); } catch { return []; } })
-        .filter(Boolean))];
-      if (allBsides.length)
-        bsidesHtml = `<p class="track-bsides">B-sides: ${allBsides.map(escHtml).join(", ")}</p>`;
-    }
-
-    const trackArtist = t.artists || t.artists_sort || "";
-    card.innerHTML = `
-      <h4>${escHtml(t.title)}</h4>
-      <div class="track-meta">
-        ${trackArtist ? escHtml(trackArtist) + ' &mdash; ' : ''}${escHtml(t.album)} (${t.year || "?"})
-        ${t.position ? `&middot; ${escHtml(t.position)}` : ""}
-      </div>
-      <div class="track-chips">${lyricsBadge}${aiBadge}${tagsBadge}${ownedSingleBadge}${releasedAsSingleBadge}${inListBadge}</div>
-      ${t.summary ? `<p class="track-summary">${escHtml(t.summary.slice(0, 200))}…</p>` : ""}
-      ${bsidesHtml}
-      <div class="track-tags">${tagsHtml}</div>
-    `;
-
-    // "+ List" button per card
-    const listBtnWrap = document.createElement("div");
-    listBtnWrap.className = "track-card-list-popover-wrap";
-    listBtnWrap.style.cssText = "position:relative;display:inline-block;margin-top:0.3rem";
-    const listBtn = document.createElement("button");
-    listBtn.className = "track-card-list-btn";
-    listBtn.textContent = "+ List";
-    listBtnWrap.appendChild(listBtn);
-    card.appendChild(listBtnWrap);
-    attachCardListPopover(listBtn, t.id);
-
-    // Tag pill clicks within card
-    card.querySelectorAll(".tag-pill[data-tag]").forEach(pill => {
-      pill.addEventListener("click", e => {
-        e.stopPropagation();
-        state.tag = pill.dataset.tag;
-        state.page = 1;
-        document.querySelectorAll("#tags .tag-pill").forEach(x => {
-          x.classList.toggle("active", x.textContent.startsWith(state.tag));
-        });
-        updateResetBtn();
-        loadTracks();
-      });
+async function renderAlbums(seq) {
+  const albums = await apiFetch(`/api/albums?${filterQuery()}`);
+  if (seq !== renderSeq) return;
+  el("result-info").textContent = `${albums.length} albums`;
+  const grid = el("albums-view");
+  grid.innerHTML = albums.length ? "" : emptyMessage();
+  albums.forEach(a => {
+    const tile = document.createElement("a");
+    tile.className = "album-tile";
+    const next = { ...state, view: "album", album: a.discogs_id };
+    tile.href = toUrl(next);
+    tile.innerHTML = `${coverHtml(a)}<strong>${escHtml(a.title)}</strong>
+      <small>${escHtml(a.artists_sort || "")} · ${a.year || "?"}</small>`;
+    tile.addEventListener("click", e => {
+      if (e.ctrlKey || e.metaKey || e.shiftKey) return;   // let the browser open a new tab
+      e.preventDefault();
+      go({ view: "album", album: a.discogs_id });
+      scrollTo(0, 0);
     });
+    grid.appendChild(tile);
+  });
+}
 
-    card.addEventListener("click", () => openModal(t.id));
-    container.appendChild(card);
+// "A1" → Side A on vinyl; "2-05" → Disc 2 on CD.
+function groupName(position) {
+  const match = String(position || "").match(media === "cd" ? /^(\d+)[-.]/ : /^([A-Z])/i);
+  if (!match) return "";
+  return media === "cd" ? `Disc ${match[1]}` : `Side ${match[1].toUpperCase()}`;
+}
+
+function sideBadges(sides) {
+  const list = String(sides || "").split(/,|\|\|\|/).filter(Boolean);
+  let html = "";
+  if (list.includes("A")) html += '<span class="badge badge-aside">A-side single</span>';
+  if (list.includes("B")) html += '<span class="badge badge-bside">B-side single</span>';
+  return html;
+}
+
+async function renderAlbum(seq) {
+  const album = await apiFetch(`/api/albums/${state.album}`);
+  if (seq !== renderSeq) return;
+  const box = el("album-view");
+  box.innerHTML = `
+    <button class="outline secondary" id="btn-album-back" style="width:auto">← Albums</button>
+    <div class="album-head">${coverHtml(album)}
+      <div>
+        <h2>${escHtml(album.title)}</h2>
+        <p>${escHtml(album.artists_sort || "")} · ${album.year || "?"}<br>
+           <small>${escHtml(album.format || "")}</small></p>
+        <div id="album-styles"></div>
+        <p><a href="https://www.discogs.com/release/${album.discogs_id}" target="_blank" rel="noopener">View on Discogs ↗</a></p>
+      </div>
+    </div>
+    <div id="album-tracks"></div>`;
+  el("btn-album-back").addEventListener("click", () => go({ view: "albums", album: null }));
+  album.style_list.forEach(name => {
+    el("album-styles").appendChild(pill(name, false, () => go({ view: "albums", album: null, styles: [name] })));
   });
 
+  const list = el("album-tracks");
+  let group = null;
+  album.tracks.forEach(t => {
+    const name = groupName(t.position);
+    if (name !== group) {
+      group = name;
+      if (name) list.insertAdjacentHTML("beforeend", `<h3 class="side-title">${escHtml(name)}</h3>`);
+    }
+    list.appendChild(trackCard(t, {
+      meta: [t.position, t.artists].filter(Boolean).join(" · "),
+      text: t.summary_casual,
+      badges: sideBadges(t.single_sides),
+    }));
+  });
+  if (!album.tracks.length) list.innerHTML = "<p>No tracks yet. The next update will try again.</p>";
+}
+
+function trackCard(t, { meta, text, badges = "", tags = [] }) {
+  const card = document.createElement("article");
+  card.className = "track-card";
+  card.innerHTML = `
+    <h4><button type="button" class="linklike">${escHtml(t.title)}</button></h4>
+    <div class="track-meta">${escHtml(meta)}</div>
+    ${badges ? `<div class="track-chips">${badges}</div>` : ""}
+    ${text ? `<p class="track-summary">${escHtml(text)}</p>` : ""}
+    <div class="track-tags"></div>
+    <div class="track-card-list-popover-wrap"><button type="button" class="track-card-list-btn">+ List</button></div>`;
+  tags.forEach(tag => {
+    card.querySelector(".track-tags").appendChild(
+      pill(tag, state.tag === tag, () => go({ view: "songs", tag })));
+  });
+  const listButton = card.querySelector(".track-card-list-btn");
+  listButton.addEventListener("click", e => {
+    e.stopPropagation();
+    toggleListPopover(listButton.parentElement, t.id);
+  });
+  // The title is a real button, so the card also works from the keyboard.
+  card.addEventListener("click", e => {
+    if (!e.target.closest(".track-card-list-popover-wrap, .tag-pill")) openModal(t.id);
+  });
+  return card;
+}
+
+async function renderSongs(seq) {
+  const params = filterQuery();
+  params.set("page", state.page);
+  const { tracks, total, page, per_page } = await apiFetch(`/api/tracks?${params}`);
+  if (seq !== renderSeq) return;
+  const pages = Math.ceil(total / per_page);
+  el("result-info").textContent = pages > 1 ? `${total} tracks — page ${page} of ${pages}` : `${total} tracks`;
+  const box = el("tracks");
+  box.innerHTML = tracks.length ? "" : emptyMessage();
+  tracks.forEach(t => {
+    const summary = t.summary || "";
+    let badges = sideBadges(t.singles_sides);
+    if (t.in_list) badges += '<span class="badge badge-list">in list</span>';
+    box.appendChild(trackCard(t, {
+      meta: `${t.artists || t.artists_sort || ""} — ${t.album} (${t.year || "?"})${t.position ? ` · ${t.position}` : ""}`,
+      text: summary.length > 200 ? `${summary.slice(0, 200).trimEnd()}…` : summary,
+      badges,
+      tags: parseTags(t.theme_tags),
+    }));
+  });
   renderPagination(total, page, per_page);
 }
 
@@ -331,26 +299,121 @@ function renderPagination(total, page, per_page) {
     btn.textContent = label;
     btn.className = "outline secondary";
     btn.disabled = disabled;
-    btn.addEventListener("click", () => { state.page = p; loadTracks(); });
+    btn.addEventListener("click", () => { go({ page: p }); scrollTo(0, 0); });
     return btn;
   };
 
   pag.appendChild(mkBtn("« First", 1, page === 1));
-  if (pages > 10 && page > 10) pag.appendChild(mkBtn("−10", page - 10));
   pag.appendChild(mkBtn("‹ Prev", page - 1, page === 1));
-
-  const start = Math.max(1, page - 2);
-  const end   = Math.min(pages, page + 2);
-  for (let p = start; p <= end; p++) {
-    const btn = mkBtn(p, p, p === page);
-    if (p === page) btn.classList.add("active");
-    pag.appendChild(btn);
-  }
-
   pag.appendChild(mkBtn("Next ›", page + 1, page === pages));
-  if (pages > 10 && page <= pages - 10) pag.appendChild(mkBtn("+10", page + 10));
   pag.appendChild(mkBtn("Last »", pages, page === pages));
 }
+
+// ── Filters ───────────────────────────────────
+
+function pill(label, active, onClick) {
+  const btn = document.createElement("button");
+  btn.type = "button";
+  btn.className = "tag-pill";
+  btn.classList.toggle("active", active);
+  btn.setAttribute("aria-pressed", String(active));
+  btn.textContent = label;
+  btn.addEventListener("click", e => { e.stopPropagation(); onClick(); });
+  return btn;
+}
+
+let facetData = { styles: [], decades: [], formats: [], tags: [] };
+
+async function loadFacets() {
+  try {
+    const theme = el("theme-filter").value;
+    const [styles, facets, tags] = await Promise.all([
+      apiFetch("/api/styles"),
+      apiFetch("/api/facets"),
+      apiFetch(theme ? `/api/tags?theme=${encodeURIComponent(theme)}` : "/api/tags"),
+    ]);
+    facetData = { styles, tags, decades: facets.decades, formats: facets.formats };
+    renderFacets();
+  } catch (_) {}
+}
+
+async function loadThemes() {
+  try {
+    const themes = await apiFetch("/api/themes");
+    const sel = el("theme-filter");
+    sel.length = 1;
+    themes.forEach(({ theme, tag_count }) => sel.add(new Option(`${theme} (${tag_count})`, theme)));
+    sel.classList.toggle("hidden", !themes.length);
+  } catch (_) {}
+}
+
+function fill(id, buttons, emptyText) {
+  const box = el(id);
+  box.replaceChildren(...buttons);
+  if (!buttons.length) box.innerHTML = `<small>${emptyText}</small>`;
+}
+
+function renderFacets() {
+  const single = (key, value, label) =>
+    pill(label, state[key] === value, () => go({ [key]: state[key] === value ? null : value }));
+
+  fill("facet-style", facetData.styles.map(({ name, count }) =>
+    pill(`${name} (${count})`, state.styles.includes(name), () => go({
+      styles: state.styles.includes(name) ? state.styles.filter(s => s !== name) : [...state.styles, name],
+    }))), "No styles yet. Run Update library to load them.");
+  fill("facet-decade", facetData.decades.map(d => single("decade", String(d.name), `${d.name}s (${d.count})`)), "No years.");
+  fill("facet-format", facetData.formats.map(f => single("format", f.name, `${f.name} (${f.count})`)), "No formats.");
+  const needle = el("tag-search").value.trim().toLowerCase();
+  fill("facet-tag", facetData.tags
+    .filter(t => t.tag.toLowerCase().includes(needle))
+    .slice(0, 100)
+    .map(t => single("tag", t.tag, `${t.tag} (${t.count})`)), "No tags.");
+  fill("facet-filter", Object.entries(FILTERS).map(([value, label]) => single("filter", value, label)), "");
+}
+
+function renderPills() {
+  const active = [
+    ...state.styles.map(s => [s, { styles: state.styles.filter(x => x !== s) }]),
+    ...(state.decade ? [[`${state.decade}s`, { decade: null }]] : []),
+    ...(state.format ? [[state.format, { format: null }]] : []),
+    ...(state.tag ? [[`#${state.tag}`, { tag: null }]] : []),
+    ...(state.filter ? [[FILTERS[state.filter] || state.filter, { filter: null }]] : []),
+    ...(state.q ? [[`“${state.q}”`, { q: "" }]] : []),
+  ];
+  const buttons = active.map(([label, changes]) => pill(`${label} ×`, true, () => go(changes)));
+  if (buttons.length > 1) {
+    buttons.push(pill("Clear all", false, () =>
+      go({ styles: [], decade: null, format: null, tag: null, filter: null, q: "" })));
+  }
+  el("pills").replaceChildren(...buttons);
+}
+
+el("search").addEventListener("input", debounce(e => {
+  // Typing replaces the history entry so Back does not step through each letter.
+  go({ q: e.target.value.trim() }, { replace: Boolean(state.q) });
+}, 300));
+el("tag-search").addEventListener("input", renderFacets);
+el("theme-filter").addEventListener("change", loadFacets);
+el("sort-select").addEventListener("change", e => go({ sort: e.target.value }));
+document.querySelectorAll(".view-tabs button").forEach(btn => {
+  btn.addEventListener("click", () => go({ view: btn.dataset.view, album: null, list: null }));
+});
+el("home-link").addEventListener("click", e => {
+  e.preventDefault();
+  go({ view: "albums", album: null, list: null, q: "", styles: [], tag: null, decade: null, format: null, filter: null });
+});
+document.addEventListener("click", e => {
+  document.querySelectorAll("details.facet[open]").forEach(d => {
+    // A clicked option is replaced on re-render, so detached targets count as inside.
+    if (e.target.isConnected && !d.contains(e.target)) d.open = false;
+  });
+});
+window.addEventListener("popstate", () => {
+  state = readUrl();
+  if (state.media !== media) { location.reload(); return; }
+  el("track-modal").close();
+  render();
+});
 
 // ── Modal ─────────────────────────────────────
 
@@ -364,28 +427,18 @@ async function openModal(trackId) {
     `${t.artists_sort || t.artists || ""} - ${t.album} (${t.year || "?"})`;
 
   const link = el("modal-discogs-link");
-  if (t.album_id) {
-    link.href = `https://www.discogs.com/release/${t.album_id}`;
-    link.classList.remove("hidden");
-  } else {
-    link.classList.add("hidden");
-  }
+  link.href = `https://www.discogs.com/release/${t.album_id}`;
+  link.classList.toggle("hidden", !t.album_id);
 
   el("modal-styles").textContent = (t.style_list || []).join(" · ");
-
-  const tagsArr = t.theme_tags ? JSON.parse(t.theme_tags) : [];
-  el("modal-tags").innerHTML = tagsArr
+  el("modal-tags").innerHTML = parseTags(t.theme_tags)
     .map(tag => `<span class="tag-pill">${escHtml(tag)}</span>`)
     .join("");
 
   el("modal-summary").textContent = t.summary || "(No summary yet)";
   const casualEl = el("modal-casual");
-  if (t.summary_casual) {
-    casualEl.textContent = `"${t.summary_casual}"`;
-    casualEl.style.display = "";
-  } else {
-    casualEl.style.display = "none";
-  }
+  casualEl.textContent = t.summary_casual ? `"${t.summary_casual}"` : "";
+  casualEl.style.display = t.summary_casual ? "" : "none";
   el("modal-lyrics").textContent = t.lyrics || "(No lyrics yet)";
 
   const singlesEl = el("modal-singles");
@@ -414,11 +467,10 @@ async function openModal(trackId) {
     singlesEl.style.display = "none";
   }
 
-  el("track-modal").showModal();
+  if (!el("track-modal").open) el("track-modal").showModal();
 }
 
 el("modal-close").addEventListener("click", () => el("track-modal").close());
-
 el("modal-singles").addEventListener("click", e => {
   const link = e.target.closest(".flip-side-link");
   if (!link) return;
@@ -428,97 +480,151 @@ el("modal-singles").addEventListener("click", e => {
 el("track-modal").addEventListener("click", e => {
   if (e.target === el("track-modal")) el("track-modal").close();
 });
-
 el("modal-btn-lyrics").addEventListener("click", () => {
-  if (!currentModalTrackId) return;
+  const id = currentModalTrackId;
   el("track-modal").close();
-  const jobId = `fetch_lyrics_${currentModalTrackId}`;
-  startJob(jobId, () => apiFetch(`/api/fetch-lyrics/${currentModalTrackId}`, { method: "POST" }));
+  startJob(`fetch_lyrics_${id}`, () => apiFetch(`/api/fetch-lyrics/${id}`, { method: "POST" }));
 });
-
 el("modal-btn-summarise-ollama").addEventListener("click", () => {
-  if (!currentModalTrackId) return;
+  const id = currentModalTrackId;
   el("track-modal").close();
-  const jobId = `summarise_${currentModalTrackId}`;
-  startJob(jobId, () => apiFetch(`/api/summarise/${currentModalTrackId}`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ model_type: "ollama" }),
-  }));
+  startJob(`summarise_${id}`, () => sendJson(`/api/summarise/${id}`, { model_type: "ollama" }));
 });
 
+// ── Lists ─────────────────────────────────────
 
-// ── Search ────────────────────────────────────
+let listSort = "added";
+let listTracks = [];
 
-el("search").addEventListener("input", debounce(e => {
-  state.q = e.target.value.trim();
-  state.page = 1;
-  loadTracks();
-}, 300));
-
-// ── Sidebar tabs ──────────────────────────────
-
-document.querySelectorAll(".sidebar-tab-btn").forEach(btn => {
-  btn.addEventListener("click", () => {
-    const tab = btn.dataset.tab;
-    document.querySelectorAll(".sidebar-tab-btn").forEach(b => b.classList.toggle("active", b === btn));
-    document.querySelectorAll(".sidebar-tab-panel").forEach(p => p.classList.toggle("hidden", p.dataset.panel !== tab));
-  });
-});
-
-// ── Filter chips ─────────────────────────────
-
-function updateResetBtn() {
-  const active = state.filter || state.tag || state.albumId || state.styles.size;
-  el("btn-reset-filters").classList.toggle("hidden", !active);
+function closePopover() {
+  document.querySelectorAll(".list-popover.open-popover").forEach(p => p.remove());
 }
 
-document.querySelectorAll(".filter-chip").forEach(chip => {
-  chip.addEventListener("click", () => {
-    const val = chip.dataset.filter;
-    if (state.filter === val) {
-      state.filter = null;
-      chip.classList.remove("active");
-    } else {
-      document.querySelectorAll(".filter-chip").forEach(c => c.classList.remove("active"));
-      state.filter = val;
-      chip.classList.add("active");
-    }
-    state.page = 1;
-    updateResetBtn();
-    loadTracks();
+async function toggleListPopover(anchor, trackId) {
+  const wasOpen = anchor.querySelector(".open-popover");
+  closePopover();
+  if (wasOpen) return;
+  const box = document.createElement("div");
+  box.className = "list-popover open-popover";
+  box.innerHTML = '<div class="list-popover-empty">Loading…</div>';
+  box.addEventListener("click", e => e.stopPropagation());
+  anchor.appendChild(box);
+  try {
+    const [lists, memberOf] = await Promise.all([
+      apiFetch("/api/lists"),
+      apiFetch(`/api/track/${trackId}/lists`),
+    ]);
+    box.innerHTML = lists.length ? "" : '<div class="list-popover-empty">No lists yet — create one in the Lists tab.</div>';
+    lists.forEach(list => {
+      const item = document.createElement("label");
+      item.className = "list-popover-item";
+      item.innerHTML = `<input type="checkbox" ${memberOf.includes(list.id) ? "checked" : ""}> ${escHtml(list.name)}`;
+      const cb = item.querySelector("input");
+      cb.addEventListener("change", async () => {
+        try {
+          await apiFetch(`/api/lists/${list.id}/tracks/${trackId}`, { method: cb.checked ? "POST" : "DELETE" });
+        } catch (_) { cb.checked = !cb.checked; }
+      });
+      box.appendChild(item);
+    });
+  } catch (err) {
+    box.innerHTML = `<div class="list-popover-empty">Error: ${escHtml(err.message)}</div>`;
+  }
+}
+
+el("modal-btn-add-to-list").addEventListener("click", e => {
+  e.stopPropagation();
+  toggleListPopover(e.target.parentElement, currentModalTrackId);
+});
+el("track-modal").addEventListener("close", closePopover);
+document.addEventListener("click", closePopover);
+
+async function renderLists(seq) {
+  const lists = await apiFetch("/api/lists");
+  if (seq !== renderSeq) return;
+  const ul = el("lists-index");
+  ul.innerHTML = lists.length ? "" : "<li>No lists yet.</li>";
+  lists.forEach(list => {
+    const li = document.createElement("li");
+    li.className = "list-sidebar-item";
+    li.innerHTML = `<button type="button" class="linklike list-sidebar-name">${escHtml(list.name)}</button>
+      <span class="list-sidebar-count">${list.track_count}</span>`;
+    li.addEventListener("click", () => go({ view: "list", list: list.id }));
+    ul.appendChild(li);
+  });
+}
+
+async function renderList(seq) {
+  const [lists, tracks] = await Promise.all([
+    apiFetch("/api/lists"),
+    apiFetch(`/api/lists/${state.list}/tracks`),
+  ]);
+  if (seq !== renderSeq) return;
+  const list = lists.find(l => l.id === state.list);
+  if (!list) { go({ view: "lists", list: null }, { replace: true }); return; }
+  el("list-detail-title").textContent = list.name;
+  listTracks = tracks;
+  renderListTracks();
+}
+
+function renderListTracks() {
+  const box = el("list-detail-tracks");
+  const key = { title: "title", album: "album_title" }[listSort];
+  const tracks = key ? [...listTracks].sort((a, b) => a[key].localeCompare(b[key])) : listTracks;
+  box.innerHTML = tracks.length ? "" : '<div class="list-empty-state">No songs yet.<br>Add songs using the <strong>+ List</strong> button on any track.</div>';
+  tracks.forEach(t => {
+    const row = document.createElement("div");
+    row.className = "list-track-row";
+    const artist = t.artists || t.artists_sort || "";
+    row.innerHTML = `
+      <div class="list-track-info">
+        <button type="button" class="linklike list-track-title">${escHtml(t.title)}</button>
+        <div class="list-track-meta">${artist ? escHtml(artist) + " &mdash; " : ""}${escHtml(t.album_title)} (${t.year || "?"})${t.track_position ? " &middot; " + escHtml(t.track_position) : ""}</div>
+      </div>
+      <button class="list-track-remove" title="Remove from list" aria-label="Remove from list">&times;</button>`;
+    row.querySelector(".list-track-title").addEventListener("click", () => openModal(t.track_id));
+    row.querySelector(".list-track-remove").addEventListener("click", async () => {
+      await apiFetch(`/api/lists/${state.list}/tracks/${t.track_id}`, { method: "DELETE" });
+      listTracks = listTracks.filter(x => x.track_id !== t.track_id);
+      renderListTracks();
+    });
+    box.appendChild(row);
+  });
+}
+
+el("new-list-form").addEventListener("submit", async e => {
+  e.preventDefault();
+  const name = el("new-list-name").value.trim();
+  if (!name) return;
+  try {
+    await sendJson("/api/lists", { name });
+    el("new-list-name").value = "";
+    render();
+  } catch (err) {
+    alert(`Error: ${err.message}`);
+  }
+});
+el("btn-list-back").addEventListener("click", () => go({ view: "lists", list: null }));
+el("btn-list-rename").addEventListener("click", async () => {
+  const name = (prompt("Rename list", el("list-detail-title").textContent) || "").trim();
+  if (!name) return;
+  await sendJson(`/api/lists/${state.list}`, { name }, "PATCH");
+  render();
+});
+el("btn-list-delete").addEventListener("click", async () => {
+  if (!confirm(`Delete list "${el("list-detail-title").textContent}"? This cannot be undone.`)) return;
+  await apiFetch(`/api/lists/${state.list}`, { method: "DELETE" });
+  go({ view: "lists", list: null }, { replace: true });
+});
+document.querySelectorAll(".list-sort-btn").forEach(btn => {
+  btn.addEventListener("click", () => {
+    listSort = btn.dataset.listSort;
+    document.querySelectorAll(".list-sort-btn").forEach(b => b.classList.toggle("active", b === btn));
+    renderListTracks();
   });
 });
 
-el("btn-reset-filters").addEventListener("click", () => {
-  state.filter = null;
-  state.tag = null;
-  state.albumId = null;
-  state.styles.clear();
-  state.page = 1;
-  loadStyles();
-  loadAlbums();
-  document.querySelectorAll(".filter-chip").forEach(c => c.classList.remove("active"));
-  document.querySelectorAll("#tags .tag-pill").forEach(x => x.classList.remove("active"));
-  document.querySelectorAll("#albums li").forEach(li => li.classList.toggle("active", li.dataset.id === ""));
-  updateResetBtn();
-  loadTracks();
-});
-
-// ── Sort ──────────────────────────────────────
-
-el("sort-select").addEventListener("change", e => {
-  state.trackSort = e.target.value;
-  state.page = 1;
-  loadTracks();
-});
-
-el("album-sort-select").addEventListener("change", e => {
-  state.albumSort = e.target.value;
-  loadAlbums();
-});
-
-// ── Actions ───────────────────────────────────
+// ── Jobs ──────────────────────────────────────
 
 function startJob(jobId, fetchFn) {
   fetchFn().then(() => {
@@ -528,70 +634,16 @@ function startJob(jobId, fetchFn) {
   }).catch(err => alert(`Error: ${err.message}`));
 }
 
+function refreshLibrary() {
+  loadStats();
+  loadThemes();
+  loadFacets();
+  render();
+}
+
 el("btn-update").addEventListener("click", () => {
   startJob("update", () => apiFetch("/api/update", { method: "POST" }));
 });
-
-el("btn-sync").addEventListener("click", e => {
-  e.preventDefault();
-  startJob("sync", () => apiFetch("/api/sync", { method: "POST" }));
-});
-
-el("btn-enrich").addEventListener("click", e => {
-  e.preventDefault();
-  startJob("enrich", () => apiFetch("/api/enrich", { method: "POST" }));
-});
-
-el("btn-lyrics-new").addEventListener("click", e => {
-  e.preventDefault();
-  startJob("fetch_lyrics", () => apiFetch("/api/fetch-lyrics", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ batch: 50 }),
-  }));
-});
-
-el("btn-lyrics-failed").addEventListener("click", e => {
-  e.preventDefault();
-  startJob("fetch_lyrics", () => apiFetch("/api/fetch-lyrics", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ batch: 50, retry_failed: true }),
-  }));
-});
-
-el("btn-lyrics-all").addEventListener("click", e => {
-  e.preventDefault();
-  startJob("fetch_lyrics", () => apiFetch("/api/fetch-lyrics", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ batch: 50, retry_all: true }),
-  }));
-});
-
-el("btn-summarise-ollama").addEventListener("click", e => {
-  e.preventDefault();
-  startJob("summarise", () => apiFetch("/api/summarise", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ model_type: "ollama", batch: 20 }),
-  }));
-});
-
-el("btn-backfill-casual").addEventListener("click", e => {
-  e.preventDefault();
-  startJob("summarise_backfill_casual", () => apiFetch("/api/summarise", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ model_type: "ollama", batch: 20, mode: "backfill_casual" }),
-  }));
-});
-
-el("btn-fetch-singles").addEventListener("click", e => {
-  e.preventDefault();
-  startJob("fetch_singles", () => apiFetch("/api/fetch-singles", { method: "POST" }));
-});
-
 
 // ── Job polling ───────────────────────────────
 
@@ -645,11 +697,7 @@ function pollJob(jobId) {
         clearInterval(jobPollTimer);
         showJobBanner("Complete ✓", "done");
         updateJobOutput(job.output);
-        loadStats();
-        loadTracks();
-        loadTags();
-        loadAlbums();
-        loadStyles();
+        refreshLibrary();
       } else if (job.status === "stopped") {
         clearInterval(jobPollTimer);
         showJobBanner("Stopped", "stopped");
@@ -673,18 +721,10 @@ el("job-stop").addEventListener("click", () => {
 
 el("job-dismiss").addEventListener("click", () => hideJobBanner());
 
-// ── Debug view ────────────────────────────────
+// ── Maintenance ───────────────────────────────
 
-let debugVisible = false;
-
-function showDebugView() {
-  debugVisible = true;
-  el("debug-view").classList.remove("hidden");
-  document.querySelector(".layout").classList.add("hidden");
-  el("btn-debug").classList.add("active");
-  loadDebugHealth();
-  loadRemoved();
-}
+el("btn-debug").addEventListener("click", () => go({ view: state.view === "maintenance" ? "albums" : "maintenance" }));
+el("btn-debug-back").addEventListener("click", () => go({ view: "albums" }));
 
 async function loadRemoved() {
   const box = el("removed-list");
@@ -708,19 +748,6 @@ async function loadRemoved() {
     box.innerHTML = `<p class="muted">Failed to load: ${escHtml(err.message)}</p>`;
   }
 }
-
-function hideDebugView() {
-  debugVisible = false;
-  el("debug-view").classList.add("hidden");
-  document.querySelector(".layout").classList.remove("hidden");
-  el("btn-debug").classList.remove("active");
-}
-
-el("btn-debug").addEventListener("click", () => {
-  if (debugVisible) hideDebugView(); else showDebugView();
-});
-
-el("btn-debug-back").addEventListener("click", hideDebugView);
 
 async function loadDebugHealth() {
   const grid = el("debug-health-grid");
@@ -794,6 +821,7 @@ el("dbg-btn-lyrics-failed").addEventListener("click", () => {
 });
 
 el("dbg-btn-lyrics-all").addEventListener("click", () => {
+  if (!confirm("Re-fetch every track? Lyrics that are no longer found will be cleared.")) return;
   startJob("fetch_lyrics", () => apiFetch("/api/fetch-lyrics", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -822,35 +850,13 @@ el("dbg-btn-reset-singles").addEventListener("click", () => {
 });
 
 el("dbg-btn-reset-all-singles").addEventListener("click", () => {
+  if (!confirm("Delete all singles data and start again?")) return;
   startJob("fetch_singles", () => apiFetch("/api/fetch-singles", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ reset_all: true }),
   }));
 });
-
-// ── Helpers ───────────────────────────────────
-
-function escHtml(str) {
-  return String(str ?? "")
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;");
-}
-
-// ── Sidebar toggle (mobile) ───────────────────
-
-const sidebarToggle = el("sidebar-toggle");
-if (sidebarToggle) {
-  const doToggle = () => {
-    const aside = document.querySelector("aside");
-    const open = aside.classList.toggle("sidebar-open");
-    aside.style.display = open ? "block" : "";
-    sidebarToggle.setAttribute("aria-expanded", String(open));
-  };
-  sidebarToggle.addEventListener("click", doToggle);
-}
 
 // ── Tag merge ─────────────────────────────────
 
@@ -912,7 +918,7 @@ el("btn-suggest-merges").addEventListener("click", async () => {
             body: JSON.stringify({ keep: s.keep, remove: s.remove }),
           });
           row.innerHTML = `<span class="muted">✓ Merged "${escHtml(s.remove)}" → "${escHtml(s.keep)}" (${result.merged_count} track(s) updated)</span>`;
-          loadTags();
+          loadFacets();
         } catch (err) {
           mergeBtn.removeAttribute("aria-busy");
           mergeBtn.disabled = false;
@@ -974,10 +980,6 @@ el("btn-group-tags").addEventListener("click", async () => {
           clearInterval(poll);
           btn.removeAttribute("aria-busy");
           btn.disabled = false;
-          // Reload themes dropdown
-          const themeSel = el("theme-filter");
-          themeSel.innerHTML = '<option value="">All themes</option>';
-          el("theme-filter-row").classList.add("hidden");
           loadThemes();
         }
       } catch (_) {}
@@ -989,358 +991,6 @@ el("btn-group-tags").addEventListener("click", async () => {
   }
 });
 
-// ── Lists ─────────────────────────────────────
-
-let allLists = [];
-let currentListId = null;
-let currentListSort = "added";
-let currentListTracks = [];
-
-async function loadLists() {
-  try {
-    allLists = await apiFetch("/api/lists");
-    renderListsSidebar();
-  } catch (_) {}
-}
-
-function renderListsSidebar() {
-  const ul = el("lists-sidebar");
-  ul.innerHTML = "";
-  if (!allLists.length) {
-    ul.innerHTML = '<li style="font-size:0.82rem;color:var(--pico-muted-color);padding:0.3rem 0.5rem">No lists yet</li>';
-    return;
-  }
-  allLists.forEach(list => {
-    const li = document.createElement("li");
-    li.className = "list-sidebar-item" + (currentListId === list.id ? " active" : "");
-    li.innerHTML = `
-      <span class="list-sidebar-name">${escHtml(list.name)}</span>
-      <span class="list-sidebar-count">${list.track_count}</span>
-    `;
-    li.addEventListener("click", () => openListView(list.id));
-    ul.appendChild(li);
-  });
-}
-
-async function openListView(listId) {
-  currentListId = listId;
-  currentListSort = "added";
-  document.querySelectorAll(".sidebar-tab-btn").forEach(b => b.classList.toggle("active", b.dataset.tab === "lists"));
-  document.querySelectorAll(".sidebar-tab-panel").forEach(p => p.classList.toggle("hidden", p.dataset.panel !== "lists"));
-  renderListsSidebar();
-  el("track-list-view").classList.add("hidden");
-  el("list-detail-view").classList.remove("hidden");
-  document.querySelectorAll(".list-sort-btn").forEach(b => b.classList.toggle("active", b.dataset.listSort === "added"));
-  await refreshListDetail();
-}
-
-function closeListView() {
-  currentListId = null;
-  el("list-detail-view").classList.add("hidden");
-  el("track-list-view").classList.remove("hidden");
-  renderListsSidebar();
-}
-
-async function refreshListDetail() {
-  const list = allLists.find(l => l.id === currentListId);
-  if (!list) return;
-  el("list-detail-title").textContent = list.name;
-  el("list-rename-form").classList.add("hidden");
-  try {
-    currentListTracks = await apiFetch(`/api/lists/${currentListId}/tracks`);
-    renderListDetailTracks();
-  } catch (_) {}
-}
-
-function sortedListTracks() {
-  const tracks = [...currentListTracks];
-  if (currentListSort === "title") {
-    tracks.sort((a, b) => a.title.localeCompare(b.title));
-  } else if (currentListSort === "album") {
-    tracks.sort((a, b) => a.album_title.localeCompare(b.album_title));
-  }
-  return tracks;
-}
-
-function renderListDetailTracks() {
-  const container = el("list-detail-tracks");
-  const tracks = sortedListTracks();
-  if (!tracks.length) {
-    container.innerHTML = '<div class="list-empty-state">No songs yet.<br>Add songs using the <strong>+ List</strong> button on any track.</div>';
-    return;
-  }
-  container.innerHTML = "";
-  tracks.forEach(t => {
-    const row = document.createElement("div");
-    row.className = "list-track-row";
-    const artist = t.artists || t.artists_sort || "";
-    row.innerHTML = `
-      <div class="list-track-info">
-        <div class="list-track-title">${escHtml(t.title)}</div>
-        <div class="list-track-meta">${artist ? escHtml(artist) + ' &mdash; ' : ''}${escHtml(t.album_title)} (${t.year || "?"})${t.track_position ? ' &middot; ' + escHtml(t.track_position) : ''}</div>
-      </div>
-      <button class="list-track-remove" title="Remove from list">&times;</button>
-    `;
-    row.querySelector(".list-track-title").addEventListener("click", () => openModal(t.track_id));
-    row.querySelector(".list-track-remove").addEventListener("click", async () => {
-      await apiFetch(`/api/lists/${currentListId}/tracks/${t.track_id}`, { method: "DELETE" });
-      currentListTracks = currentListTracks.filter(x => x.track_id !== t.track_id);
-      const list = allLists.find(l => l.id === currentListId);
-      if (list) list.track_count = Math.max(0, list.track_count - 1);
-      renderListsSidebar();
-      renderListDetailTracks();
-    });
-    container.appendChild(row);
-  });
-}
-
-el("btn-new-list").addEventListener("click", () => {
-  el("new-list-form").classList.remove("hidden");
-  el("new-list-name").focus();
-});
-
-el("btn-new-list-cancel").addEventListener("click", () => {
-  el("new-list-form").classList.add("hidden");
-  el("new-list-name").value = "";
-});
-
-el("btn-new-list-save").addEventListener("click", async () => {
-  const name = el("new-list-name").value.trim();
-  if (!name) return;
-  try {
-    const newList = await apiFetch("/api/lists", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ name }),
-    });
-    allLists.push(newList);
-    allLists.sort((a, b) => a.name.localeCompare(b.name));
-    el("new-list-form").classList.add("hidden");
-    el("new-list-name").value = "";
-    renderListsSidebar();
-  } catch (err) {
-    alert(`Error: ${err.message}`);
-  }
-});
-
-el("new-list-name").addEventListener("keydown", e => {
-  if (e.key === "Enter") el("btn-new-list-save").click();
-  if (e.key === "Escape") el("btn-new-list-cancel").click();
-});
-
-el("btn-list-back").addEventListener("click", closeListView);
-
-el("btn-list-rename").addEventListener("click", () => {
-  el("list-rename-form").classList.remove("hidden");
-  el("list-rename-input").value = el("list-detail-title").textContent;
-  el("list-rename-input").focus();
-});
-
-el("btn-list-rename-cancel").addEventListener("click", () => {
-  el("list-rename-form").classList.add("hidden");
-});
-
-el("btn-list-rename-save").addEventListener("click", async () => {
-  const name = el("list-rename-input").value.trim();
-  if (!name) return;
-  try {
-    await apiFetch(`/api/lists/${currentListId}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ name }),
-    });
-    const list = allLists.find(l => l.id === currentListId);
-    if (list) list.name = name;
-    el("list-detail-title").textContent = name;
-    el("list-rename-form").classList.add("hidden");
-    renderListsSidebar();
-  } catch (err) {
-    alert(`Error: ${err.message}`);
-  }
-});
-
-el("list-rename-input").addEventListener("keydown", e => {
-  if (e.key === "Enter") el("btn-list-rename-save").click();
-  if (e.key === "Escape") el("btn-list-rename-cancel").click();
-});
-
-el("btn-list-delete").addEventListener("click", async () => {
-  const list = allLists.find(l => l.id === currentListId);
-  if (!list) return;
-  if (!confirm(`Delete list "${list.name}"? This cannot be undone.`)) return;
-  try {
-    await apiFetch(`/api/lists/${currentListId}`, { method: "DELETE" });
-    allLists = allLists.filter(l => l.id !== currentListId);
-    closeListView();
-  } catch (err) {
-    alert(`Error: ${err.message}`);
-  }
-});
-
-document.querySelectorAll(".list-sort-btn").forEach(btn => {
-  btn.addEventListener("click", () => {
-    currentListSort = btn.dataset.listSort;
-    document.querySelectorAll(".list-sort-btn").forEach(b => b.classList.toggle("active", b === btn));
-    renderListDetailTracks();
-  });
-});
-
-// Add-to-list popover (modal)
-let listPopoverVisible = false;
-
-el("modal-btn-add-to-list").addEventListener("click", async e => {
-  e.stopPropagation();
-  const popover = el("modal-list-popover");
-  if (listPopoverVisible) {
-    popover.classList.add("hidden");
-    listPopoverVisible = false;
-    return;
-  }
-  listPopoverVisible = true;
-  popover.classList.remove("hidden");
-  popover.innerHTML = '<div class="list-popover-empty">Loading…</div>';
-
-  try {
-    const [lists, trackListIds] = await Promise.all([
-      apiFetch("/api/lists"),
-      apiFetch(`/api/track/${currentModalTrackId}/lists`),
-    ]);
-    allLists = lists;
-    if (!lists.length) {
-      popover.innerHTML = '<div class="list-popover-empty">No lists yet — create one in the Lists tab.</div>';
-      return;
-    }
-    const trackListSet = new Set(trackListIds);
-    popover.innerHTML = "";
-    lists.forEach(list => {
-      const item = document.createElement("div");
-      item.className = "list-popover-item";
-      const checked = trackListSet.has(list.id);
-      item.innerHTML = `
-        <input type="checkbox" id="lp-${list.id}" ${checked ? "checked" : ""} />
-        <label for="lp-${list.id}">${escHtml(list.name)}</label>
-      `;
-      const cb = item.querySelector("input");
-      cb.addEventListener("change", async () => {
-        try {
-          if (cb.checked) {
-            await apiFetch(`/api/lists/${list.id}/tracks/${currentModalTrackId}`, { method: "POST" });
-            list.track_count = (list.track_count || 0) + 1;
-            trackListSet.add(list.id);
-          } else {
-            await apiFetch(`/api/lists/${list.id}/tracks/${currentModalTrackId}`, { method: "DELETE" });
-            list.track_count = Math.max(0, (list.track_count || 1) - 1);
-            trackListSet.delete(list.id);
-          }
-          renderListsSidebar();
-          if (currentListId === list.id) refreshListDetail();
-          loadTracks();
-        } catch (_) {
-          cb.checked = !cb.checked;
-        }
-      });
-      popover.appendChild(item);
-    });
-  } catch (err) {
-    popover.innerHTML = `<div class="list-popover-empty">Error: ${escHtml(err.message)}</div>`;
-  }
-});
-
-document.addEventListener("click", e => {
-  if (!listPopoverVisible) return;
-  const popover = el("modal-list-popover");
-  const btn = el("modal-btn-add-to-list");
-  if (popover && !popover.contains(e.target) && e.target !== btn) {
-    popover.classList.add("hidden");
-    listPopoverVisible = false;
-  }
-});
-
-el("track-modal").addEventListener("close", () => {
-  el("modal-list-popover").classList.add("hidden");
-  listPopoverVisible = false;
-});
-
-// Track card "+ List" popover
-function attachCardListPopover(btn, trackId) {
-  let cardPopoverEl = null;
-  let cardPopoverVisible = false;
-  const closeCardPopover = () => {
-    if (cardPopoverEl) { cardPopoverEl.remove(); cardPopoverEl = null; }
-    cardPopoverVisible = false;
-  };
-
-  btn.addEventListener("click", async e => {
-    e.stopPropagation();
-    if (cardPopoverVisible) { closeCardPopover(); return; }
-    cardPopoverVisible = true;
-    cardPopoverEl = document.createElement("div");
-    cardPopoverEl.className = "list-popover";
-    cardPopoverEl.style.cssText = "position:absolute;bottom:calc(100% + 0.4rem);right:0;z-index:50";
-    cardPopoverEl.innerHTML = '<div class="list-popover-empty">Loading…</div>';
-    btn.parentElement.style.position = "relative";
-    btn.parentElement.appendChild(cardPopoverEl);
-    cardPopoverEl.addEventListener("click", e => e.stopPropagation());
-
-    try {
-      const [lists, trackListIds] = await Promise.all([
-        apiFetch("/api/lists"),
-        apiFetch(`/api/track/${trackId}/lists`),
-      ]);
-      allLists = lists;
-      const trackListSet = new Set(trackListIds);
-      if (!lists.length) {
-        cardPopoverEl.innerHTML = '<div class="list-popover-empty">No lists yet.</div>';
-        return;
-      }
-      cardPopoverEl.innerHTML = "";
-      lists.forEach(list => {
-        const item = document.createElement("div");
-        item.className = "list-popover-item";
-        const uid = `cp-${list.id}-${trackId}`;
-        item.innerHTML = `
-          <input type="checkbox" id="${uid}" ${trackListSet.has(list.id) ? "checked" : ""} />
-          <label for="${uid}">${escHtml(list.name)}</label>
-        `;
-        const cb = item.querySelector("input");
-        cb.addEventListener("change", async () => {
-          try {
-            if (cb.checked) {
-              await apiFetch(`/api/lists/${list.id}/tracks/${trackId}`, { method: "POST" });
-              list.track_count = (list.track_count || 0) + 1;
-              trackListSet.add(list.id);
-            } else {
-              await apiFetch(`/api/lists/${list.id}/tracks/${trackId}`, { method: "DELETE" });
-              list.track_count = Math.max(0, (list.track_count || 1) - 1);
-              trackListSet.delete(list.id);
-            }
-            renderListsSidebar();
-            if (currentListId === list.id) refreshListDetail();
-            // Update badge on this card
-            const chips = btn.closest(".track-card")?.querySelector(".track-chips");
-            if (chips) {
-              const existing = chips.querySelector(".badge-list");
-              if (trackListSet.size > 0 && !existing) {
-                chips.insertAdjacentHTML("beforeend", '<span class="badge badge-list">in list</span>');
-              } else if (trackListSet.size === 0 && existing) {
-                existing.remove();
-              }
-            }
-          } catch (_) { cb.checked = !cb.checked; }
-        });
-        cardPopoverEl.appendChild(item);
-      });
-    } catch (err) {
-      if (cardPopoverEl) cardPopoverEl.innerHTML = `<div class="list-popover-empty">Error: ${escHtml(err.message)}</div>`;
-    }
-  });
-
-  document.addEventListener("click", e => {
-    if (!cardPopoverVisible || !cardPopoverEl) return;
-    if (!cardPopoverEl.contains(e.target) && e.target !== btn) closeCardPopover();
-  });
-}
-
 // ── Vinyl / CD switch ─────────────────────────
 
 document.querySelectorAll(".media-switch button").forEach(btn => {
@@ -1348,22 +998,24 @@ document.querySelectorAll(".media-switch button").forEach(btn => {
   btn.addEventListener("click", () => {
     if (btn.dataset.media === media) return;
     localStorage.setItem("media", btn.dataset.media);
-    location.reload();   // drops every filter and list view from the other collection
+    location.href = `/?media=${btn.dataset.media}`;   // filters belong to one collection
   });
 });
 
 // ── Init ──────────────────────────────────────
 
 (async () => {
-  await Promise.all([loadStats(), loadAlbums(), loadTags(), loadStyles(), loadLists()]);
+  history.replaceState(null, "", toUrl(state));
+  loadStats();
   loadThemes();
-  await loadTracks();
+  loadFacets();
+  render();
 
-  // Keep following a job that was running before a reload.
-  const { job_id: runningJob } = await apiFetch("/api/jobs/active");
-  if (runningJob) {
-    currentJobId = runningJob;
+  // Follow a job that is already running (after a reload, or the daily update).
+  const { job_id: running } = await apiFetch("/api/jobs/active");
+  if (running) {
+    currentJobId = running;
     showJobBanner("Running…");
-    pollJob(runningJob);
+    pollJob(running);
   }
 })();

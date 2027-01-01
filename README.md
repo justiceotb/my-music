@@ -1,24 +1,21 @@
-﻿# My Music Meaning — v0.13.0
+# My Music Meaning — v0.14.0
 
 A local, searchable database of vinyl records and CDs enriched with lyrics and AI-generated thematic summaries. Built with Python, SQLite, Flask, and Docker.
 
 ## Features
 
 - Imports your Discogs collection into a SQLite database (incremental - safe to re-run)
+- **Browse by album**: a cover-art grid that opens into each record's tracks by side (or disc), plus Songs and Lists views
+- **Combined filters**: search, style (several at once), decade, format, tag and status can be used together, each shown as a removable pill. The page address records the view and filters, so reload, Back and bookmarks work. Discogs styles and genres are stored one per row; run an update once after upgrading to load styles and covers for records you already have
 - **Update library**: one button imports new records, fetches lyrics, summarises (Ollama) and finds singles, with stage and progress; only one library job runs at a time. Set `AUTO_UPDATE_HOUR` (0-23, UTC in Docker) to run it daily
 - **Removed records**: records that have left your Discogs collection are listed in Maintenance and deleted only when you confirm
 - **Recently added** sort, based on the date each record joined your collection
-- **Style filter**: Discogs styles (and genres) are stored one per row; pick any number of styles in the sidebar to filter albums and tracks. Run *Sync Discogs* once after upgrading to load styles, covers and date-added for records you already have
 - **Separate Vinyl and CD views**: a switch in the header shows one collection at a time, including its albums, tracks, tags, counts and list contents; the choice is remembered in the browser. A release is a CD when its Discogs format includes CD, CDr or SACD; everything else is under Vinyl, and mixed vinyl + CD releases appear in both
 - Fetches lyrics via syncedlyrics (lrclib, netease) for every track — no API token required; lrclib timeout increased to 30s
 - Generates 3–5 sentence thematic summaries and tag lists (e.g. `["longing", "travel", "alcohol"]`) using a local Ollama LLM or Claude
-- Responsive web UI: search by artist, album, title, lyrics, or theme tag; click any track for full lyrics and summary; one-click Summarise button in track detail modal
-- Mobile-friendly sidebar: collapses behind a "Filters ▾" toggle on small screens so song results are immediately visible; sidebar toggle hidden on desktop
-- Sidebar with tabbed Tags / Albums / Lists panels — switch between the tag cloud, album list, and your curated lists without scrolling; tags panel shows total unique tag count and supports sort by count (desc/asc) or alphabetically
 - **Custom Lists**: create named song lists to curate tracks you want to hear or find on vinyl; add songs via the "+ List" popover on any track card or in the detail modal; list view shows each song with album name, sortable by added order / song title / album; inline rename and delete with confirmation; "in list" badge on track cards
 - Tag themes: AI groups ~1300 individual tags into ~20–30 broad themes (Mood, Instrumentation, Era, etc.); a dropdown above the tag cloud filters to tags in a selected theme
 - Tag Review & Merge tool in Debug view: asks the local AI (Ollama or Claude) to identify near-duplicate tags (plurals, synonyms, spelling variants) and lets you merge them in one click
-- Filter chips (Has lyrics, No lyrics, Tagged, Owned singles, Released as single) with a Reset filters button to clear all active selections
 - Singles tracking: `fetch_singles.py` searches Discogs for single releases of album tracks and records whether each track was the **A-side or B-side** of the single, along with the flip-side title; when an A-side is found, any matching B-side tracks in the collection are automatically given their own singles record; track cards display "A-side single" or "B-side single" badges; the track detail modal shows each single release with a clickable link to the flip-side track if it exists in the collection; duplicate single entries (same A-side, B-sides, and year across multiple pressings) are deduplicated in display; use `--reset` to re-check tracks with no singles found, `--reset-all` to wipe and re-fetch everything (useful after schema upgrades), or `--backfill-bsides` to retroactively create B-side records from existing A-side data
 - Per-track "Fetch Lyrics" and "Summarise" buttons in the track detail modal
 - Song list shows current page and total pages with First/Last/±10 jump buttons
@@ -239,16 +236,10 @@ Open `http://localhost:5000` after starting the app.
 
 - **Vinyl / CD switch** - choose which collection to view. After adding CDs on Discogs, run *Sync Discogs* to import them. Background actions and the Debug page cover both collections. Data endpoints accept `?media=vinyl` (default) or `?media=cd`
 
-- **Search bar** - searches artist, album title, track title, lyrics, and summary simultaneously
-- **Tag cloud** - click any tag to filter; click again to clear. A **Theme** dropdown above the cloud filters visible tags to a selected theme (populated after running `group_tags.py`)
-- **Filter chips** - one-click filters above the track list: *Has lyrics*, *No lyrics*, *Tagged*; toggleable, compose with search/album/tag filters
-- **Albums sidebar** - click to filter by album
-- **Track cards** - show title, artist, tags, summary excerpt, and status chips (lyrics found/missing, tags, summarised)
-- **Track modal** - click any card to see full lyrics and summary
-- **Actions menu** - Sync Discogs, three Fetch lyrics modes (new / previously failed / all), Summarise, Backfill casual lines; live output streams into a scrollable banner; a **Stop** button terminates mid-flight
-- **Debug ⚙ button** (header, left of Actions) - opens the Debug & Maintenance page: live DB health stats, "Reset stuck summaries", **Download DB backup** button, and Run buttons for all background scripts
-- **Album sort** - sort the albums sidebar independently (Artist / Album / Year)
-- **Track sort** - sort the track listing independently (Artist / Album / Song)
+- **Albums / Songs / Lists tabs** - albums is the home view; click a cover for its tracks, click a track for summary, tags and lyrics
+- **Filters** - search plus Style, Decade, Format, Tag (with themes, after `group_tags.py`) and More (lyrics and singles status)
+- **Update library** - imports and processes new records; progress is shown in a banner with a **Stop** button
+- **Maintenance ⚙** - database health, records removed from Discogs, individual job buttons, tag merging and a database backup
 
 ## Cloudflare Tunnel (optional external access)
 

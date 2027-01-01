@@ -1,74 +1,3 @@
-﻿/* Layout */
-.layout {
-  display: grid;
-  grid-template-columns: 400px 1fr;
-  gap: 1.5rem;
-  align-items: start;
-}
-
-/* Sidebar toggle - hidden on desktop, shown on mobile */
-.sidebar-toggle {
-  display: none !important;
-  width: 100%;
-  margin-bottom: 0.5rem;
-  justify-content: space-between;
-  align-items: center;
-  touch-action: manipulation;
-  cursor: pointer;
-  user-select: none;
-  -webkit-tap-highlight-color: transparent;
-}
-
-.sidebar-toggle-arrow {
-  transition: transform 0.2s;
-}
-
-.sidebar-toggle[aria-expanded="true"] .sidebar-toggle-arrow {
-  transform: rotate(180deg);
-}
-
-@media (max-width: 900px) {
-  .layout {
-    grid-template-columns: 1fr;
-  }
-  aside {
-    position: static !important;
-    display: none;
-  }
-  aside.sidebar-open {
-    display: block;
-  }
-  .sidebar-toggle {
-    display: flex !important;
-  }
-  nav details.dropdown > summary {
-    white-space: nowrap;
-    overflow: hidden;
-    max-width: 100%;
-  }
-  nav details.dropdown {
-    max-width: 100%;
-    overflow: hidden;
-  }
-}
-
-.theme-filter-row {
-  margin-bottom: 0.5rem;
-}
-
-.theme-filter-row select {
-  width: 100%;
-  font-size: 0.85rem;
-  margin: 0;
-}
-
-aside {
-  position: sticky;
-  top: 1rem;
-  border-right: 1px solid var(--pico-muted-border-color);
-  padding-right: 1.25rem;
-}
-
 /* Header banner */
 header.container-fluid {
   background: #111827;
@@ -100,100 +29,6 @@ header.container-fluid .version-badge {
 #search {
   font-size: 0.875rem;
   margin-bottom: 0.75rem;
-}
-
-/* Sidebar tabs */
-.sidebar-tabs {
-  margin-top: 0.25rem;
-}
-
-.sidebar-tab-bar {
-  display: flex;
-  gap: 0;
-  margin-bottom: 0.75rem;
-  border-bottom: 2px solid var(--pico-muted-border-color);
-}
-
-.sidebar-tab-btn {
-  font-size: 1rem;
-  font-weight: 600;
-  padding: 0.3rem 0.9rem;
-  margin: 0;
-  border: none;
-  border-bottom: 2px solid transparent;
-  border-radius: 0;
-  background: transparent;
-  color: var(--pico-muted-color);
-  cursor: pointer;
-  margin-bottom: -2px;
-  transition: color 0.15s, border-color 0.15s;
-}
-
-.sidebar-tab-btn:hover {
-  color: var(--pico-color);
-  background: transparent;
-}
-
-.sidebar-tab-btn.active {
-  color: #2563eb;
-  border-bottom-color: #2563eb;
-  background: transparent;
-}
-
-.sidebar-tab-panel {
-  min-height: 0;
-}
-
-/* Tag cloud */
-#tags {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.35rem;
-  margin-bottom: 1rem;
-  max-height: calc(100vh - 200px);
-  overflow-y: auto;
-}
-
-/* Tags header: count + sort buttons */
-#tags-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin-bottom: 0.5rem;
-  gap: 0.5rem;
-}
-
-#tags-total {
-  font-size: 0.8rem;
-  color: var(--pico-muted-color);
-  white-space: nowrap;
-}
-
-#tags-sort-btns {
-  display: flex;
-  gap: 0.25rem;
-}
-
-.tags-sort {
-  font-size: 0.75rem;
-  padding: 0.15rem 0.5rem;
-  border-radius: 5px;
-  border: 1px solid #4b5563;
-  background: transparent;
-  color: var(--pico-muted-color);
-  cursor: pointer;
-  transition: background 0.15s, color 0.15s;
-}
-
-.tags-sort:hover {
-  background: #374151;
-  color: #f9fafb;
-}
-
-.tags-sort.active {
-  background: #1e3a5f;
-  color: #93c5fd;
-  border-color: #2563eb;
 }
 
 .tag-pill {
@@ -242,37 +77,6 @@ header.container-fluid .version-badge {
   background: #374151;
   color: #f9fafb;
   border-color: #9ca3af;
-}
-
-/* Album list */
-.album-list-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin-bottom: 0.35rem;
-  font-size: 0.85rem;
-  color: var(--pico-muted-color);
-}
-
-#albums {
-  list-style: none;
-  padding: 0;
-  margin: 0;
-  max-height: 60vh;
-  overflow-y: auto;
-}
-
-#albums li {
-  padding: 0.3rem 0.5rem;
-  border-radius: 4px;
-  cursor: pointer;
-  font-size: 0.85rem;
-}
-
-#albums li:hover,
-#albums li.active {
-  background: var(--pico-primary-background);
-  color: var(--pico-primary);
 }
 
 /* Track cards */
@@ -329,10 +133,6 @@ header.container-fluid .version-badge {
   letter-spacing: 0.03em;
 }
 
-.badge-found   { background: #d1fae5; color: #065f46; }
-.badge-missing { background: #fee2e2; color: #991b1b; }
-.badge-ai      { background: #e0e7ff; color: #3730a3; }
-.badge-tags    { background: #ccfbf1; color: #0f766e; }
 .badge-aside           { background: #7c3aed; color: #fff; }
 .badge-bside           { background: #9d174d; color: #fff; }
 .badge-released-single { background: #0369a1; color: #fff; }
@@ -1020,7 +820,49 @@ header nav ul:last-child { flex-wrap: wrap; justify-content: flex-end; margin-le
   header .stats-text { display: none; }
 }
 
-/* Styles filter */
-#styles { display: flex; flex-wrap: wrap; gap: 0.35rem; max-height: calc(100vh - 200px); overflow-y: auto; }
-#styles button { margin: 0; width: auto; }
 .modal-styles { font-size: 0.8rem; color: var(--pico-muted-color); margin-bottom: 0.5rem; }
+
+/* ── Browse bar and filters ──────────────────── */
+.view-tabs { display: flex; gap: 0.25rem; margin-bottom: 0.75rem; border-bottom: 2px solid var(--pico-muted-border-color); }
+.view-tabs button { margin: 0 0 -2px; padding: 0.35rem 1rem; background: transparent; border: none; border-bottom: 2px solid transparent; border-radius: 0; color: var(--pico-muted-color); font-weight: 600; }
+.view-tabs button[aria-current="page"] { color: var(--pico-primary); border-bottom-color: var(--pico-primary); }
+#search { margin-bottom: 0.5rem; }
+.facets { display: flex; flex-wrap: wrap; gap: 0.4rem; align-items: center; margin-bottom: 0.5rem; }
+.facets .sort-label { margin-left: auto; }
+details.facet { position: relative; margin: 0; }
+details.facet > summary { padding: 0.25rem 0.75rem; border: 1px solid var(--pico-muted-border-color); border-radius: 6px; font-size: 0.85rem; }
+details.facet > summary::after { height: 0.8rem; margin-left: 0.4rem; }
+details.facet[open] > summary { margin-bottom: 0; }
+.facet-panel { position: absolute; z-index: 60; top: calc(100% + 0.3rem); left: 0; width: min(20rem, 85vw); max-height: 50vh; overflow-y: auto; padding: 0.6rem; background: var(--pico-card-background-color); border: 1px solid var(--pico-muted-border-color); border-radius: 8px; box-shadow: 0 6px 20px rgba(0,0,0,0.3); }
+.facet-panel button, #pills button { width: auto; margin: 0 0.3rem 0.3rem 0; }
+.facet-panel select, .facet-panel input { font-size: 0.85rem; margin-bottom: 0.5rem; }
+#pills { display: flex; flex-wrap: wrap; margin-bottom: 0.25rem; }
+button.linklike { display: inline; width: auto; margin: 0; padding: 0; border: none; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+button.linklike:hover, button.linklike:focus-visible { text-decoration: underline; }
+
+/* ── Album grid and album page ───────────────── */
+.album-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 1rem; align-items: start; }
+.album-tile { text-decoration: none; color: inherit; min-width: 0; }
+.album-tile strong, .album-tile small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.album-tile small { color: var(--pico-muted-color); }
+.cover { position: relative; display: flex; align-items: center; justify-content: center; aspect-ratio: 1; margin-bottom: 0.35rem; border-radius: 6px; overflow: hidden; background: #1f2937; color: #9ca3af; font-size: 1.6rem; font-weight: 700; }
+.cover img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.album-head { display: flex; gap: 1.25rem; flex-wrap: wrap; margin: 1rem 0; }
+.album-head .cover { width: min(16rem, 100%); }
+.album-head h2 { margin: 0; }
+.side-title { font-size: 0.9rem; text-transform: uppercase; color: var(--pico-muted-color); margin: 1rem 0 0.4rem; }
+
+/* ── Lists index ─────────────────────────────── */
+.new-list-form { flex-direction: row; max-width: 30rem; }
+.new-list-form button { width: auto; white-space: nowrap; }
+#lists-index { padding: 0; }
+#lists-index li { list-style: none; }
+.job-banner-header button { margin: 0; padding: 0.2rem 0.75rem; font-size: 0.8rem; width: auto; }
+
+/* On narrow screens a filter panel spans the row, so it cannot run off the side. */
+@media (max-width: 900px) {
+  .facets { position: relative; }
+  details.facet { position: static; }
+  .facet-panel { top: auto; right: 0; width: auto; }
+  .facets .sort-label { margin-left: 0; }
+}
