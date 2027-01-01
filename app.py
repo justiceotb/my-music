@@ -11,6 +11,7 @@ Or via Docker (see docker-compose.yml). Environment variables:
     OLLAMA_MODEL      - Ollama model name (default llama3)
     DB_PATH           - SQLite path (default music.db)
 """
+import hmac
 import json
 import os
 import subprocess
@@ -19,7 +20,7 @@ import time
 from datetime import datetime, timedelta, timezone
 from threading import Lock, Thread
 
-from flask import Flask, jsonify, render_template, request, send_file
+from flask import Flask, Response, jsonify, render_template, request, send_file
 
 from db import (
     MEDIA_TYPES, init_db, get_connection, media_clause, resolve_track_id, resolve_track_ids,
@@ -91,6 +92,28 @@ def _start_job(job_id: str, cmd: list[str]) -> None:
 # ──────────────────────────────────────────────
 # UI
 # ──────────────────────────────────────────────
+
+@app.before_request
+def _require_password():
+    """Optional HTTP Basic login, on when APP_PASSWORD is set. Any username is accepted."""
+    password = os.environ.get("APP_PASSWORD")
+    if not password or request.path == "/healthz":
+        return None
+    auth = request.authorization
+    given = (auth.password or "") if auth else ""
+    if not hmac.compare_digest(given.encode(), password.encode()):
+        return Response("Password required", 401, {"WWW-Authenticate": 'Basic realm="My Music"'})
+    # The browser re-sends the login automatically, so refuse writes started by another site.
+    if request.method not in ("GET", "HEAD", "OPTIONS") and \
+            request.headers.get("Sec-Fetch-Site") == "cross-site":
+        return Response("Cross-site request refused", 403)
+    return None
+
+
+@app.route("/healthz")
+def healthz():
+    return "ok"
+
 
 def _media() -> str:
     """Which collection the request is for. Vinyl and CD are never mixed."""

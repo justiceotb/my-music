@@ -1,4 +1,4 @@
-# My Music Meaning — v0.14.0
+# My Music Meaning — v0.15.0
 
 A local, searchable database of vinyl records and CDs enriched with lyrics and AI-generated thematic summaries. Built with Python, SQLite, Flask, and Docker.
 
@@ -7,6 +7,7 @@ A local, searchable database of vinyl records and CDs enriched with lyrics and A
 - Imports your Discogs collection into a SQLite database (incremental - safe to re-run)
 - **Browse by album**: a cover-art grid that opens into each record's tracks by side (or disc), plus Songs and Lists views
 - **Combined filters**: search, style (several at once), decade, format, tag and status can be used together, each shown as a removable pill. The page address records the view and filters, so reload, Back and bookmarks work. Discogs styles and genres are stored one per row; run an update once after upgrading to load styles and covers for records you already have
+- **Optional password**: set `APP_PASSWORD` and the browser asks for it (any username). Without it the app is open to anyone who can reach it. Use HTTPS if it is reachable from outside your network, since Basic authentication does not encrypt the password itself
 - **Update library**: one button imports new records, fetches lyrics, summarises (Ollama) and finds singles, with stage and progress; only one library job runs at a time. Set `AUTO_UPDATE_HOUR` (0-23, UTC in Docker) to run it daily
 - **Removed records**: records that have left your Discogs collection are listed in Maintenance and deleted only when you confirm
 - **Recently added** sort, based on the date each record joined your collection
@@ -148,6 +149,7 @@ Point Portainer at `docker-compose.yml` and stack it from there.
 | `OLLAMA_HOST` | No | Ollama URL (default `http://host.docker.internal:11434`) |
 | `OLLAMA_MODEL` | No | Ollama model name (default `llama3`) |
 | `AUTO_UPDATE_HOUR` | No | Hour (0-23, UTC in Docker) for a daily library update; unset turns it off |
+| `APP_PASSWORD` | No | Password required to use the app; unset means no login |
 | `DB_PATH` | No | SQLite path inside container (default `music.db`; Docker uses `/app/data/music.db`) |
 | `TUNNEL_TOKEN` | Cloudflare only | Cloudflare Tunnel token; only used if the optional `cloudflared` service is enabled in `docker-compose.yml` |
 
