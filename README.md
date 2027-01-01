@@ -1,10 +1,11 @@
-﻿# My Music Meaning — v0.11.0
+﻿# My Music Meaning — v0.12.0
 
 A local, searchable database of vinyl records and CDs enriched with lyrics and AI-generated thematic summaries. Built with Python, SQLite, Flask, and Docker.
 
 ## Features
 
 - Imports your Discogs collection into a SQLite database (incremental - safe to re-run)
+- **Style filter**: Discogs styles (and genres) are stored one per row; pick any number of styles in the sidebar to filter albums and tracks. Run *Sync Discogs* once after upgrading to load styles, covers and date-added for records you already have
 - **Separate Vinyl and CD views**: a switch in the header shows one collection at a time, including its albums, tracks, tags, counts and list contents; the choice is remembered in the browser. A release is a CD when its Discogs format includes CD, CDr or SACD; everything else is under Vinyl, and mixed vinyl + CD releases appear in both
 - Fetches lyrics via syncedlyrics (lrclib, netease) for every track — no API token required; lrclib timeout increased to 30s
 - Generates 3–5 sentence thematic summaries and tag lists (e.g. `["longing", "travel", "alcohol"]`) using a local Ollama LLM or Claude
@@ -54,7 +55,9 @@ my-music/
 ## Database Schema
 
 ```sql
-albums (discogs_id, title, year, artists_sort, styles, format, notes, imported_at)
+albums (discogs_id, title, year, artists_sort, styles, format, notes, imported_at, cover_url, date_added)
+
+album_styles (album_id, kind, name)   -- one row per Discogs "style" or "genre"
 
 tracks (id, album_id, position, title, artists,
         lyrics, lyrics_fetched_at, lyrics_source,   -- "syncedlyrics"|"lyrics_ovh"|"genius" (found) | "not_found" | "error" | NULL (unprocessed)
@@ -150,7 +153,7 @@ Point Portainer at `docker-compose.yml` and stack it from there.
 
 ### `import_discogs.py`
 
-Pulls your entire Discogs collection into `music.db`. Skips albums already present - safe to re-run after adding new records.
+Pulls your entire Discogs collection into `music.db`. Albums already present are not re-downloaded, but their styles, genres, cover and date-added are refreshed from the collection listing - safe to re-run after adding new records.
 
 ```bash
 python import_discogs.py --token TOKEN [--db music.db]

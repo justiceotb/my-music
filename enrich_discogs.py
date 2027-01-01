@@ -15,7 +15,7 @@ from datetime import datetime, timezone
 
 import discogs_client
 
-from db import init_db, get_connection, transaction
+from db import init_db, get_connection, set_album_styles, transaction
 from version import __version__
 
 
@@ -100,6 +100,14 @@ def enrich_collection(token: str, db_path: str) -> None:
                 pass
 
             with transaction(db_path) as conn:
+                try:
+                    set_album_styles(
+                        conn, discogs_id,
+                        list(release.styles or []) or None,
+                        list(release.genres or []) or None,
+                    )
+                except Exception as ex:
+                    print(f"    [warn] styles unavailable: {ex}", flush=True)
                 conn.execute(
                     """
                     UPDATE albums

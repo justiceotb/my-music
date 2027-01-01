@@ -17,11 +17,30 @@ import discogs_client
 
 from version import __version__
 
-from db import init_db, transaction
+from db import init_db, set_album_styles, transaction
 
 
 def now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
+
+
+def _data(obj) -> dict:
+    """The raw JSON behind a discogs_client object, without triggering a fetch."""
+    data = getattr(obj, "data", None)
+    return data if isinstance(data, dict) else {}
+
+
+def refresh_album(conn, rid: int, item) -> None:
+    """Update an existing album from the collection listing (no per-release request)."""
+    info = _data(item.release)
+    set_album_styles(conn, rid, info.get("styles"), info.get("genres"))
+    conn.execute(
+        """UPDATE albums
+           SET cover_url  = COALESCE(NULLIF(?, ''), cover_url),
+               date_added = COALESCE(NULLIF(?, ''), date_added)
+           WHERE discogs_id = ?""",
+        (info.get("cover_image"), _data(item).get("date_added"), rid),
+    )
 
 
 def import_collection(token: str, db_path: str) -> None:
@@ -45,8 +64,13 @@ def import_collection(token: str, db_path: str) -> None:
     with get_connection(db_path) as conn:
         existing = {row[0] for row in conn.execute("SELECT discogs_id FROM albums")}
 
-    for release in me.collection_folders[0].releases:
-        time.sleep(1.0)  # polite delay - Discogs rate limit
+    releases = me.collection_folders[0].releases
+    try:
+        releases.per_page = 100  # Discogs maximum: fewer listing requests
+    except AttributeError:
+        pass
+
+    for release in releases:
         rid = release.release.id
 
         # Skip duplicates within the same Discogs collection response
@@ -55,9 +79,12 @@ def import_collection(token: str, db_path: str) -> None:
         seen_release_ids.add(rid)
 
         if rid in existing:
+            with transaction(db_path) as conn:
+                refresh_album(conn, rid, release)
             albums_skipped += 1
             continue
 
+        time.sleep(1.0)  # only new releases need an extra request to Discogs
         print(f"  + {release.release.title} ({release.release.year})", flush=True)
 
         try:
@@ -90,6 +117,12 @@ def import_collection(token: str, db_path: str) -> None:
                     (rid, release.release.title, release.release.year,
                      artists_sort, styles, discogs_format, notes, now_iso()),
                 )
+
+                set_album_styles(
+                    conn, rid, list(release.release.styles or []),
+                    _data(release.release).get("genres"),
+                )
+                refresh_album(conn, rid, release)
 
                 try:
                     for track in release.release.tracklist:

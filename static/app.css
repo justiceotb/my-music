@@ -1019,3 +1019,8 @@ header nav ul:last-child { flex-wrap: wrap; justify-content: flex-end; margin-le
 @media (max-width: 900px) {
   header .stats-text { display: none; }
 }
+
+/* Styles filter */
+#styles { display: flex; flex-wrap: wrap; gap: 0.35rem; max-height: calc(100vh - 200px); overflow-y: auto; }
+#styles button { margin: 0; width: auto; }
+.modal-styles { font-size: 0.8rem; color: var(--pico-muted-color); margin-bottom: 0.5rem; }
