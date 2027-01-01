@@ -24,7 +24,7 @@ from itertools import islice
 
 import discogs_client
 
-from db import init_db, get_connection, transaction, resolve_track_id
+from db import MEDIA_TYPES, init_db, get_connection, transaction, resolve_track_id
 from version import __version__
 
 _ARTIST_SUFFIX = re.compile(r"\s*\(\d+\)\s*$")
@@ -104,8 +104,9 @@ def _backfill_bside_record(conn, db_path: str, aside_row: dict) -> int:
 
     count = 0
     ts = now_iso()
-    for btitle in bside_titles:
-        btrack_id = resolve_track_id(conn, btitle, artist)
+    # Look in each collection separately so a song owned on both gets a record on both.
+    for btitle, media in ((b, m) for b in bside_titles for m in MEDIA_TYPES):
+        btrack_id = resolve_track_id(conn, btitle, artist, media)
         if btrack_id is None:
             continue
         exists = conn.execute(
