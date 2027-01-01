@@ -168,42 +168,28 @@ def fetch_singles(token: str, db_path: str, batch_size: int) -> None:
     print(f"Authenticated as {me.name}. Searching for singles…", flush=True)
 
     conn = get_connection(db_path)
-    total = conn.execute(
+    # Take the list once: a track whose search fails stays unchecked and must not be re-picked.
+    rows = conn.execute(
         """
-        SELECT COUNT(*) FROM tracks t
+        SELECT t.id, t.title, t.artists, a.artists_sort
+        FROM tracks t
         JOIN albums a ON a.discogs_id = t.album_id
         WHERE a.format NOT LIKE '%Single%'
           AND t.singles_checked_at IS NULL
+        ORDER BY t.id
         """
-    ).fetchone()[0]
+    ).fetchall()
     conn.close()
-
+    total = len(rows)
     print(f"{total} tracks to check", flush=True)
 
     track_num = 0
     total_found = 0
     total_none = 0
+    consecutive = 0
 
-    while True:
-        conn = get_connection(db_path)
-        rows = conn.execute(
-            """
-            SELECT t.id, t.title, t.artists, a.artists_sort
-            FROM tracks t
-            JOIN albums a ON a.discogs_id = t.album_id
-            WHERE a.format NOT LIKE '%Single%'
-              AND t.singles_checked_at IS NULL
-            ORDER BY t.id
-            LIMIT ?
-            """,
-            (batch_size,),
-        ).fetchall()
-        conn.close()
-
-        if not rows:
-            break
-
-        for row in rows:
+    for start in range(0, total, batch_size):
+        for row in rows[start:start + batch_size]:
             track_num += 1
             track_id = row["id"]
             title = row["title"]
@@ -273,8 +259,13 @@ def fetch_singles(token: str, db_path: str, batch_size: int) -> None:
                     except Exception as ex:
                         print(f"  ! Error fetching release {result.id}: {ex}", flush=True)
 
+                consecutive = 0
             except Exception as ex:
                 print(f"  ! Search error for {artist} - {title}: {ex}", flush=True)
+                consecutive += 1
+                if consecutive >= 5:
+                    raise SystemExit("Stopping after 5 search errors in a row - is Discogs reachable?")
+                continue  # leave unchecked so the next run retries it
 
             with transaction(db_path) as wconn:
                 wconn.execute(

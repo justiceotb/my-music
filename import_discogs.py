@@ -5,8 +5,9 @@ Usage:
     python import_discogs.py --token YOUR_DISCOGS_TOKEN
     python import_discogs.py --token YOUR_DISCOGS_TOKEN --db music.db
 
-Incremental: albums already in the DB (by discogs_id) are skipped, so
-running this again only adds new releases.
+Incremental: albums already in the DB (by discogs_id) are not downloaded again,
+so running this again only adds new releases. Albums no longer in the collection
+are flagged (removed_at) for the user to review; nothing is deleted here.
 """
 import argparse
 import os
@@ -37,10 +38,36 @@ def refresh_album(conn, rid: int, item) -> None:
     conn.execute(
         """UPDATE albums
            SET cover_url  = COALESCE(NULLIF(?, ''), cover_url),
-               date_added = COALESCE(NULLIF(?, ''), date_added)
+               date_added = COALESCE(NULLIF(?, ''), date_added),
+               removed_at = NULL
            WHERE discogs_id = ?""",
         (info.get("cover_image"), _data(item).get("date_added"), rid),
     )
+
+
+def add_tracks(conn, rid: int, release, artists_sort) -> int:
+    added = 0
+    for track in release.tracklist:
+        track_artists = " ".join(a.name for a in track.artists).strip()
+        conn.execute(
+            "INSERT INTO tracks (album_id, position, title, artists) VALUES (?, ?, ?, ?)",
+            (rid, track.position, track.title, track_artists or artists_sort or None),
+        )
+        added += 1
+    return added
+
+
+def flag_removed(db_path: str, present: set) -> int:
+    """Flag albums missing from a complete collection listing."""
+    if not present:  # an empty listing is more likely a fault than an emptied collection
+        return 0
+    with transaction(db_path) as conn:
+        gone = [r[0] for r in conn.execute("SELECT discogs_id FROM albums") if r[0] not in present]
+        conn.executemany(
+            "UPDATE albums SET removed_at = ? WHERE discogs_id = ? AND removed_at IS NULL",
+            [(now_iso(), rid) for rid in gone],
+        )
+    return len(gone)
 
 
 def import_collection(token: str, db_path: str) -> None:
@@ -63,6 +90,11 @@ def import_collection(token: str, db_path: str) -> None:
     from db import get_connection
     with get_connection(db_path) as conn:
         existing = {row[0] for row in conn.execute("SELECT discogs_id FROM albums")}
+        # Albums saved without tracks by an earlier failed fetch get another try.
+        trackless = {row[0]: row[1] for row in conn.execute(
+            "SELECT discogs_id, artists_sort FROM albums a "
+            "WHERE NOT EXISTS (SELECT 1 FROM tracks t WHERE t.album_id = a.discogs_id)"
+        )}
 
     releases = me.collection_folders[0].releases
     try:
@@ -81,6 +113,13 @@ def import_collection(token: str, db_path: str) -> None:
         if rid in existing:
             with transaction(db_path) as conn:
                 refresh_album(conn, rid, release)
+            if rid in trackless:
+                time.sleep(1.0)
+                try:
+                    with transaction(db_path) as conn:
+                        tracks_added += add_tracks(conn, rid, release.release, trackless[rid])
+                except Exception as ex:
+                    print(f"  [retry next sync] tracklist for release {rid}: {ex}", flush=True)
             albums_skipped += 1
             continue
 
@@ -124,24 +163,17 @@ def import_collection(token: str, db_path: str) -> None:
                 )
                 refresh_album(conn, rid, release)
 
-                try:
-                    for track in release.release.tracklist:
-                        track_artists = " ".join(a.name for a in track.artists).strip()
-                        conn.execute(
-                            """
-                            INSERT INTO tracks (album_id, position, title, artists)
-                            VALUES (?, ?, ?, ?)
-                            """,
-                            (rid, track.position, track.title, track_artists or artists_sort or None),
-                        )
-                        tracks_added += 1
-                except Exception as track_ex:
-                    print(f"    [warn] tracklist unavailable: {track_ex}", flush=True)
+                # A failure here rolls the album back, so the next sync fetches it again.
+                tracks_added += add_tracks(conn, rid, release.release, artists_sort)
 
             albums_added += 1
         except Exception as ex:
             print(f"  [skip] release {rid} - {ex}", flush=True)
             continue
+
+    removed = flag_removed(db_path, seen_release_ids)
+    if removed:
+        print(f"{removed} album(s) are no longer in your Discogs collection - review them in Maintenance.")
 
     print(
         f"\nDone. Albums added: {albums_added}, skipped: {albums_skipped}, "

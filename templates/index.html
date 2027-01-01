@@ -24,6 +24,7 @@
         <li>
           <button id="btn-debug" class="debug-toggle outline secondary" title="Debug &amp; Maintenance" aria-label="Debug">⚙</button>
         </li>
+        <li><button id="btn-update" class="outline secondary">Update library</button></li>
         <li>
           <details class="dropdown">
             <summary role="button" class="secondary outline">Actions</summary>
@@ -74,6 +75,12 @@
         <div class="debug-actions-row" style="margin-top:0.5rem">
           <a href="/api/db/download" id="btn-db-download" role="button" class="outline secondary" download>Download DB backup</a>
         </div>
+      </section>
+
+      <section class="debug-section">
+        <h3>Removed from Discogs</h3>
+        <p class="muted">Records in this app that are no longer in your Discogs collection.</p>
+        <div id="removed-list"></div>
       </section>
 
       <section class="debug-section">
@@ -203,6 +210,7 @@
                   <option value="artist">Artist</option>
                   <option value="album">Album</option>
                   <option value="year">Year</option>
+                  <option value="added">Recently added</option>
                 </select>
               </label>
             </div>
@@ -236,6 +244,7 @@
                 <option value="artist">Artist</option>
                 <option value="album">Album</option>
                 <option value="song">Song</option>
+                <option value="added">Recently added</option>
               </select>
             </label>
           </div>

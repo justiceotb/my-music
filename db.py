@@ -90,7 +90,7 @@ def init_db(db_path: str) -> None:
     with get_connection(db_path) as conn:
         conn.executescript(SCHEMA)
         conn.executescript(STYLES_SCHEMA)
-        for col in ("cover_url TEXT", "date_added TEXT"):
+        for col in ("cover_url TEXT", "date_added TEXT", "removed_at TEXT"):
             try:
                 conn.execute(f"ALTER TABLE albums ADD COLUMN {col}")
                 conn.commit()

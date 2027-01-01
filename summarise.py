@@ -165,6 +165,16 @@ def summarise_one_track(
         conn.close()
 
 
+MAX_CONSECUTIVE_ERRORS = 5
+
+
+def _give_up_if_unreachable(consecutive: int) -> None:
+    if consecutive >= MAX_CONSECUTIVE_ERRORS:
+        raise SystemExit(
+            f"Stopping after {consecutive} errors in a row - is the model server reachable?"
+        )
+
+
 def summarise(
     db_path: str,
     batch_size: int,
@@ -188,31 +198,22 @@ def summarise(
     total_ok = 0
     total_err = 0
 
-    total_tracks = conn.execute(
+    # Take the list once: a track that errors stays unprocessed and must not be re-picked.
+    rows = conn.execute(
         """
-        SELECT COUNT(*) FROM tracks t
-        WHERE t.lyrics IS NOT NULL AND t.ai_processed_at IS NULL
+        SELECT t.id, t.title, t.artists, a.artists_sort, a.title as album_title, t.lyrics
+        FROM tracks t
+        JOIN albums a ON a.discogs_id = t.album_id
+        WHERE t.lyrics IS NOT NULL
+          AND t.ai_processed_at IS NULL
         """
-    ).fetchone()[0]
+    ).fetchall()
+    total_tracks = len(rows)
     print(f"{total_tracks} tracks to process", flush=True)
     track_num = 0
+    consecutive = 0
 
-    while True:
-        rows = conn.execute(
-            """
-            SELECT t.id, t.title, t.artists, a.artists_sort, a.title as album_title, t.lyrics
-            FROM tracks t
-            JOIN albums a ON a.discogs_id = t.album_id
-            WHERE t.lyrics IS NOT NULL
-              AND t.ai_processed_at IS NULL
-            LIMIT ?
-            """,
-            (batch_size,),
-        ).fetchall()
-
-        if not rows:
-            break
-
+    if rows:
         for row in rows:
             track_num += 1
             track_id = row["id"]
@@ -241,12 +242,24 @@ def summarise(
                 )
                 conn.commit()
                 total_ok += 1
+                consecutive = 0
                 print(f"  [{track_num}/{total_tracks}] ✓ {artist} - {title}: {result.get('theme_tags', [])}", flush=True)
+
+            except ValueError as ex:
+                # The model answered, but not with JSON. Mark it so it is not retried forever;
+                # "Reset stuck summaries" clears the mark.
+                total_err += 1
+                consecutive = 0
+                conn.execute("UPDATE tracks SET ai_processed_at = ? WHERE id = ?", (now_iso(), track_id))
+                conn.commit()
+                print(f"  [{track_num}/{total_tracks}] ! Unreadable reply for {artist} - {title}: {ex}", flush=True)
 
             except Exception as ex:
                 total_err += 1
                 print(f"  [{track_num}/{total_tracks}] ! Error for {artist} - {title}: {ex}", flush=True)
                 log.warning("Full traceback for track %d:", track_id, exc_info=True)
+                consecutive += 1
+                _give_up_if_unreachable(consecutive)
 
             # Polite delay between API calls
             time.sleep(0.3)
@@ -305,33 +318,23 @@ def backfill_casual(
 
     conn = get_connection(db_path)
 
-    total_tracks = conn.execute(
-        """SELECT COUNT(*) FROM tracks t
+    rows = conn.execute(
+        """SELECT t.id, t.title, t.artists, a.artists_sort, a.title as album_title,
+                  t.summary, t.lyrics
+           FROM tracks t JOIN albums a ON a.discogs_id = t.album_id
            WHERE t.summary IS NOT NULL AND t.summary != ''
              AND (t.summary_casual IS NULL OR t.summary_casual = '')
              AND t.lyrics IS NOT NULL"""
-    ).fetchone()[0]
+    ).fetchall()
+    total_tracks = len(rows)
     print(f"{total_tracks} tracks need casual backfill", flush=True)
 
     total_ok = 0
     total_err = 0
     track_num = 0
+    consecutive = 0
 
-    while True:
-        rows = conn.execute(
-            """SELECT t.id, t.title, t.artists, a.artists_sort, a.title as album_title,
-                      t.summary, t.lyrics
-               FROM tracks t JOIN albums a ON a.discogs_id = t.album_id
-               WHERE t.summary IS NOT NULL AND t.summary != ''
-                 AND (t.summary_casual IS NULL OR t.summary_casual = '')
-                 AND t.lyrics IS NOT NULL
-               LIMIT ?""",
-            (batch_size,),
-        ).fetchall()
-
-        if not rows:
-            break
-
+    if rows:
         for row in rows:
             track_num += 1
             track_id = row["id"]
@@ -352,11 +355,14 @@ def backfill_casual(
                 )
                 conn.commit()
                 total_ok += 1
+                consecutive = 0
                 print(f"  [{track_num}/{total_tracks}] ✓ {artist} - {title}", flush=True)
             except Exception as ex:
                 total_err += 1
                 print(f"  [{track_num}/{total_tracks}] ! Error for {artist} - {title}: {ex}", flush=True)
                 log.warning("Full traceback for track %d:", track_id, exc_info=True)
+                consecutive += 1
+                _give_up_if_unreachable(consecutive)
 
             time.sleep(0.3)
 

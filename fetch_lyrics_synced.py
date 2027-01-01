@@ -141,28 +141,21 @@ def fetch_lyrics(
         where_clause = "WHERE t.lyrics_source IN ('not_found', 'error')"
     else:
         where_clause = "WHERE t.lyrics_fetched_at IS NULL"
-    total_tracks = conn.execute(
-        f"SELECT COUNT(*) FROM tracks t JOIN albums a ON a.discogs_id = t.album_id {where_clause}"
-    ).fetchone()[0]
+    # Take the list once: in the retry modes a processed row still matches the filter.
+    rows = conn.execute(
+        f"""
+        SELECT t.id, t.title, t.artists, a.artists_sort
+        FROM tracks t
+        JOIN albums a ON a.discogs_id = t.album_id
+        {where_clause}
+        """
+    ).fetchall()
+    total_tracks = len(rows)
     print(f"{total_tracks} tracks to process", flush=True)
     track_num = 0
 
-    while True:
-        rows = conn.execute(
-            f"""
-            SELECT t.id, t.title, t.artists, a.artists_sort
-            FROM tracks t
-            JOIN albums a ON a.discogs_id = t.album_id
-            {where_clause}
-            LIMIT ?
-            """,
-            (batch_size,),
-        ).fetchall()
-
-        if not rows:
-            break
-
-        for row in rows:
+    for start in range(0, total_tracks, batch_size):
+        for row in rows[start:start + batch_size]:
             track_num += 1
             track_id = row["id"]
             title = row["title"]

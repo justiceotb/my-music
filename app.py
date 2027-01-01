@@ -15,8 +15,9 @@ import json
 import os
 import subprocess
 import sys
-from datetime import datetime, timezone
-from threading import Thread
+import time
+from datetime import datetime, timedelta, timezone
+from threading import Lock, Thread
 
 from flask import Flask, jsonify, render_template, request, send_file
 
@@ -34,8 +35,28 @@ _jobs: dict[str, dict] = {}
 _procs: dict[str, subprocess.Popen] = {}
 
 
+# Jobs that write across the whole library: only one may run at a time.
+_LIBRARY_JOBS = {
+    "update", "sync", "enrich", "fetch_lyrics", "fetch_singles",
+    "summarise", "summarise_backfill_casual",
+}
+_jobs_lock = Lock()
+
+
+class JobBusy(Exception):
+    pass
+
+
+@app.errorhandler(JobBusy)
+def _job_busy(ex):
+    return jsonify({"error": f"Already running: {ex}. Wait for it to finish or stop it."}), 409
+
+
+def _running(job_id: str) -> bool:
+    return _jobs.get(job_id, {}).get("status") == "running"
+
+
 def _run_job(job_id: str, cmd: list[str]) -> None:
-    _jobs[job_id] = {"status": "running", "output": ""}
     try:
         proc = subprocess.Popen(
             cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
@@ -46,7 +67,7 @@ def _run_job(job_id: str, cmd: list[str]) -> None:
             _jobs[job_id]["output"] += line
             sys.stdout.write(f"[{job_id}] {line}")
             sys.stdout.flush()
-        proc.wait(timeout=3600)
+        proc.wait()
         if _jobs[job_id]["status"] != "stopped":
             _jobs[job_id]["status"] = "done" if proc.returncode == 0 else "error"
     except Exception as ex:
@@ -58,6 +79,12 @@ def _run_job(job_id: str, cmd: list[str]) -> None:
 
 
 def _start_job(job_id: str, cmd: list[str]) -> None:
+    rivals = _LIBRARY_JOBS if job_id in _LIBRARY_JOBS else {job_id}
+    with _jobs_lock:
+        busy = next((j for j in rivals if _running(j)), None)
+        if busy:
+            raise JobBusy(busy)
+        _jobs[job_id] = {"status": "running", "output": ""}
     Thread(target=_run_job, args=(job_id, cmd), daemon=True).start()
 
 
@@ -108,6 +135,7 @@ def api_albums():
         "artist": "artists_sort COLLATE NOCASE, year",
         "album":  "title COLLATE NOCASE",
         "year":   "year, artists_sort COLLATE NOCASE",
+        "added":  "COALESCE(date_added, imported_at) DESC",
     }.get(sort, "artists_sort COLLATE NOCASE, year")
     styles = request.args.getlist("style")
     where = media_clause(_media())
@@ -206,6 +234,7 @@ def api_tracks():
         "album":  "a.title COLLATE NOCASE, t.id",
         "year":   "a.year, a.artists_sort COLLATE NOCASE, t.id",
         "song":   "t.title COLLATE NOCASE, a.artists_sort COLLATE NOCASE",
+        "added":  "COALESCE(a.date_added, a.imported_at) DESC, t.id",
     }.get(sort, "a.artists_sort COLLATE NOCASE, a.year, t.id")
 
     total = conn.execute(
@@ -334,6 +363,74 @@ def api_themes():
 # ──────────────────────────────────────────────
 # API - actions (run background scripts)
 # ──────────────────────────────────────────────
+
+def _update_command() -> list[str]:
+    return [sys.executable, "update_library.py", "--db", DB_PATH]
+
+
+@app.route("/api/update", methods=["POST"])
+def api_update():
+    if not os.environ.get("DISCOGS_TOKEN"):
+        return jsonify({"error": "DISCOGS_TOKEN not set"}), 400
+    _start_job("update", _update_command())
+    return jsonify({"job_id": "update"})
+
+
+@app.route("/api/jobs/active")
+def api_active_job():
+    active = next((j for j in list(_jobs) if j in _LIBRARY_JOBS and _running(j)), None)
+    return jsonify({"job_id": active})
+
+
+def _seconds_until(hour: int, now: datetime) -> float:
+    target = now.replace(hour=hour, minute=0, second=0, microsecond=0)
+    if target <= now:
+        target += timedelta(days=1)
+    return (target - now).total_seconds()
+
+
+def _nightly_update(hour: int) -> None:
+    while True:
+        time.sleep(_seconds_until(hour, datetime.now()))
+        if os.environ.get("DISCOGS_TOKEN"):
+            try:
+                _start_job("update", _update_command())
+            except JobBusy as ex:
+                print(f"Nightly update skipped, already running: {ex}", flush=True)
+
+
+# ── removed records ──
+
+@app.route("/api/removed")
+def api_removed():
+    """Albums that have left the Discogs collection and await a decision."""
+    conn = get_connection(DB_PATH)
+    rows = conn.execute(
+        "SELECT discogs_id, title, artists_sort, year FROM albums a "
+        f"WHERE removed_at IS NOT NULL AND {media_clause(_media())} ORDER BY title"
+    ).fetchall()
+    conn.close()
+    return jsonify([dict(r) for r in rows])
+
+
+@app.route("/api/removed/<int:discogs_id>", methods=["DELETE"])
+def api_removed_delete(discogs_id: int):
+    conn = get_connection(DB_PATH)
+    flagged = conn.execute(
+        "SELECT 1 FROM albums WHERE discogs_id = ? AND removed_at IS NOT NULL", (discogs_id,)
+    ).fetchone()
+    if not flagged:
+        conn.close()
+        return jsonify({"error": "Album is not flagged as removed"}), 404
+    in_album = "track_id IN (SELECT id FROM tracks WHERE album_id = ?)"
+    conn.execute(f"DELETE FROM list_tracks WHERE {in_album}", (discogs_id,))
+    conn.execute(f"DELETE FROM track_singles WHERE {in_album}", (discogs_id,))
+    conn.execute("DELETE FROM tracks WHERE album_id = ?", (discogs_id,))
+    conn.execute("DELETE FROM albums WHERE discogs_id = ?", (discogs_id,))
+    conn.commit()
+    conn.close()
+    return jsonify({"ok": True})
+
 
 @app.route("/api/sync", methods=["POST"])
 def api_sync():
@@ -809,4 +906,7 @@ def api_db_download():
 
 if __name__ == "__main__":
     init_db(DB_PATH)
+    hour = os.environ.get("AUTO_UPDATE_HOUR", "").strip()
+    if hour.isdigit() and int(hour) < 24:
+        Thread(target=_nightly_update, args=(int(hour),), daemon=True).start()
     app.run(host="0.0.0.0", port=5000, debug=False)
