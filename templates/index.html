@@ -13,6 +13,12 @@
     <nav>
       <ul><li><img src="/static/mmm.png" alt="My Music Means" style="height:4rem;vertical-align:middle;" /></li></ul>
       <ul>
+        <li>
+          <div class="media-switch" role="group" aria-label="Collection">
+            <button type="button" data-media="vinyl">Vinyl</button>
+            <button type="button" data-media="cd">CD</button>
+          </div>
+        </li>
         <li id="stats-display" class="stats-text"></li>
         <li><small class="version-badge">v{{ version }}</small></li>
         <li>

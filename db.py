@@ -161,14 +161,33 @@ def init_db(db_path: str) -> None:
             pass
 
 
-def resolve_track_id(conn, title: str, artist: str):
+MEDIA_TYPES = ("vinyl", "cd")
+
+
+def media_clause(media: str, alias: str = "a") -> str:
+    """SQL condition selecting the albums that belong to one media type.
+
+    A release is a CD if its format has a CD, CDr or SACD token. Vinyl is
+    everything else, plus mixed releases that also contain vinyl (those appear
+    in both views), so no release is ever hidden from both.
+    """
+    fmt = f"(' ' || COALESCE({alias}.format, '') || ' ')"
+    is_cd = "(" + " OR ".join(f"{fmt} LIKE '% {t} %'" for t in ("CD", "CDr", "SACD")) + ")"
+    if media == "cd":
+        return is_cd
+    return f"({fmt} LIKE '% Vinyl %' OR NOT {is_cd})"
+
+
+def resolve_track_id(conn, title: str, artist: str, media: str | None = None):
     """Return the track id for a title/artist match in the local collection, or None."""
+    media_sql = f"AND {media_clause(media)}" if media else ""
     row = conn.execute(
-        """
+        f"""
         SELECT t.id FROM tracks t
         JOIN albums a ON a.discogs_id = t.album_id
         WHERE LOWER(t.title) = LOWER(?)
           AND (LOWER(a.artists_sort) = LOWER(?) OR LOWER(t.artists) = LOWER(?))
+          {media_sql}
         LIMIT 1
         """,
         (title, artist, artist),
@@ -176,8 +195,9 @@ def resolve_track_id(conn, title: str, artist: str):
     return row["id"] if row else None
 
 
-def resolve_track_ids(conn, titles: list, artist: str) -> list:
-    return [tid for t in titles if (tid := resolve_track_id(conn, t, artist)) is not None]
+def resolve_track_ids(conn, titles: list, artist: str, media: str | None = None) -> list:
+    """Return one id (or None) per title, so results stay aligned with the titles."""
+    return [resolve_track_id(conn, t, artist, media) for t in titles]
 
 
 @contextmanager

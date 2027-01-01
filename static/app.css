@@ -994,3 +994,28 @@ header.container-fluid nav details.dropdown > ul li a {
     max-height: none;
   }
 }
+
+/* ── Vinyl / CD switch ───────────────────────── */
+.media-switch { display: flex; }
+.media-switch button {
+  margin: 0;
+  padding: 0.35rem 0.9rem;
+  border-radius: 0;
+  background: transparent;
+  border: 1px solid var(--pico-muted-border-color);
+  color: var(--pico-muted-color);
+}
+.media-switch button:first-child { border-radius: 0.4rem 0 0 0.4rem; }
+.media-switch button:last-child  { border-radius: 0 0.4rem 0.4rem 0; }
+.media-switch button[aria-pressed="true"] {
+  background: var(--pico-primary-background);
+  border-color: var(--pico-primary-background);
+  color: var(--pico-primary-inverse);
+}
+
+/* The header wraps instead of pushing the page wider than the screen. */
+header nav { flex-wrap: wrap; column-gap: 1rem; }
+header nav ul:last-child { flex-wrap: wrap; justify-content: flex-end; margin-left: auto; }
+@media (max-width: 900px) {
+  header .stats-text { display: none; }
+}

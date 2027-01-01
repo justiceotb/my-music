@@ -11,6 +11,9 @@ const state = {
   themeFilter: null,
 };
 
+// Which collection is on screen. Vinyl and CD are never shown together.
+const media = localStorage.getItem("media") === "cd" ? "cd" : "vinyl";
+
 let jobPollTimer = null;
 let currentJobId = null;
 
@@ -24,7 +27,9 @@ function debounce(fn, ms) {
 }
 
 async function apiFetch(url, opts = {}) {
-  const res = await fetch(url, opts);
+  const target = new URL(url, location.origin);
+  target.searchParams.set("media", media);
+  const res = await fetch(target, opts);
   if (!res.ok) throw new Error(await res.text());
   return res.json();
 }
@@ -53,7 +58,7 @@ async function loadAlbums() {
     li.textContent = `${artist}${a.title} (${a.year || "?"})`;
     ul.appendChild(li);
   });
-  ul.addEventListener("click", e => {
+  ul.onclick = e => {
     const li = e.target.closest("li");
     if (!li) return;
     ul.querySelectorAll("li").forEach(x => x.classList.remove("active"));
@@ -62,7 +67,7 @@ async function loadAlbums() {
     state.page = 1;
     updateResetBtn();
     loadTracks();
-  });
+  };
 }
 
 // ── Tag cloud ─────────────────────────────────
@@ -173,7 +178,11 @@ function renderTracks({ tracks, total, page, per_page }) {
   container.innerHTML = "";
 
   if (!tracks.length) {
-    container.innerHTML = "<p>No tracks found.</p>";
+    const filtered = state.q || state.albumId || state.tag || state.filter;
+    const label = media === "cd" ? "CDs" : "vinyl";
+    container.innerHTML = filtered
+      ? "<p>No tracks found.</p>"
+      : `<p>No ${label} yet. Add releases to your Discogs collection, then choose Actions → Sync Discogs.</p>`;
     el("pagination").innerHTML = "";
     return;
   }
@@ -476,6 +485,7 @@ el("album-sort-select").addEventListener("change", e => {
 function startJob(jobId, fetchFn) {
   currentJobId = jobId;
   fetchFn().then(() => {
+    sessionStorage.setItem("jobId", jobId);
     showJobBanner("Running…");
     pollJob(jobId);
   }).catch(err => alert(`Error: ${err.message}`));
@@ -598,6 +608,10 @@ function pollJob(jobId) {
         clearInterval(jobPollTimer);
         showJobBanner("Job failed", "error");
         updateJobOutput(job.output || "(no output)");
+      } else if (job.status === "not_started") {
+        // The server restarted and forgot the job.
+        sessionStorage.removeItem("jobId");
+        hideJobBanner();
       }
     } catch (_) {}
   }, 2000);
@@ -609,7 +623,10 @@ el("job-stop").addEventListener("click", () => {
   }
 });
 
-el("job-dismiss").addEventListener("click", () => hideJobBanner());
+el("job-dismiss").addEventListener("click", () => {
+  sessionStorage.removeItem("jobId");
+  hideJobBanner();
+});
 
 // ── Debug view ────────────────────────────────
 
@@ -1255,10 +1272,29 @@ function attachCardListPopover(btn, trackId) {
   });
 }
 
+// ── Vinyl / CD switch ─────────────────────────
+
+document.querySelectorAll(".media-switch button").forEach(btn => {
+  btn.setAttribute("aria-pressed", String(btn.dataset.media === media));
+  btn.addEventListener("click", () => {
+    if (btn.dataset.media === media) return;
+    localStorage.setItem("media", btn.dataset.media);
+    location.reload();   // drops every filter and list view from the other collection
+  });
+});
+
 // ── Init ──────────────────────────────────────
 
 (async () => {
   await Promise.all([loadStats(), loadAlbums(), loadTags(), loadLists()]);
   loadThemes();
   await loadTracks();
+
+  // Keep following a job that was running before a reload.
+  const runningJob = sessionStorage.getItem("jobId");
+  if (runningJob) {
+    currentJobId = runningJob;
+    showJobBanner("Running…");
+    pollJob(runningJob);
+  }
 })();

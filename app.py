@@ -20,7 +20,9 @@ from threading import Thread
 
 from flask import Flask, jsonify, render_template, request, send_file
 
-from db import init_db, get_connection, resolve_track_id, resolve_track_ids
+from db import (
+    MEDIA_TYPES, init_db, get_connection, media_clause, resolve_track_id, resolve_track_ids,
+)
 from version import __version__
 
 app = Flask(__name__)
@@ -63,6 +65,12 @@ def _start_job(job_id: str, cmd: list[str]) -> None:
 # UI
 # ──────────────────────────────────────────────
 
+def _media() -> str:
+    """Which collection the request is for. Vinyl and CD are never mixed."""
+    media = request.args.get("media")
+    return media if media in MEDIA_TYPES else "vinyl"
+
+
 @app.route("/")
 def index():
     return render_template("index.html", version=__version__)
@@ -82,7 +90,8 @@ def api_albums():
     }.get(sort, "artists_sort COLLATE NOCASE, year")
     conn = get_connection(DB_PATH)
     rows = conn.execute(
-        f"SELECT discogs_id, title, year, artists_sort FROM albums ORDER BY {order}"
+        f"SELECT discogs_id, title, year, artists_sort FROM albums a "
+        f"WHERE {media_clause(_media())} ORDER BY {order}"
     ).fetchall()
     conn.close()
     return jsonify([dict(r) for r in rows])
@@ -91,14 +100,16 @@ def api_albums():
 @app.route("/api/stats")
 def api_stats():
     conn = get_connection(DB_PATH)
+    in_media = media_clause(_media())
+    tracks = f"SELECT COUNT(*) FROM tracks t JOIN albums a ON a.discogs_id = t.album_id WHERE {in_media}"
     stats = {
-        "albums": conn.execute("SELECT COUNT(*) FROM albums").fetchone()[0],
-        "tracks": conn.execute("SELECT COUNT(*) FROM tracks").fetchone()[0],
+        "albums": conn.execute(f"SELECT COUNT(*) FROM albums a WHERE {in_media}").fetchone()[0],
+        "tracks": conn.execute(tracks).fetchone()[0],
         "lyrics_found": conn.execute(
-            "SELECT COUNT(*) FROM tracks WHERE lyrics IS NOT NULL AND lyrics_source NOT IN ('not_found', 'error')"
+            f"{tracks} AND t.lyrics IS NOT NULL AND t.lyrics_source NOT IN ('not_found', 'error')"
         ).fetchone()[0],
         "summarised": conn.execute(
-            "SELECT COUNT(*) FROM tracks WHERE ai_processed_at IS NOT NULL AND summary != ''"
+            f"{tracks} AND t.ai_processed_at IS NOT NULL AND t.summary != ''"
         ).fetchone()[0],
     }
     conn.close()
@@ -117,7 +128,7 @@ def api_tracks():
 
     conn = get_connection(DB_PATH)
 
-    clauses = []
+    clauses = [media_clause(_media())]
     params: list = []
 
     if album_id:
@@ -147,7 +158,7 @@ def api_tracks():
     elif filter_mode == "released_as_single":
         clauses.append("ts.singles_count IS NOT NULL")
 
-    where = ("WHERE " + " AND ".join(clauses)) if clauses else ""
+    where = "WHERE " + " AND ".join(clauses)
 
     singles_join = """
         LEFT JOIN (
@@ -229,9 +240,9 @@ def api_track(track_id: int):
         entry = dict(s)
         if s["side"] == "A" and s["bsides"]:
             bside_titles = json.loads(s["bsides"])
-            entry["bside_track_ids"] = resolve_track_ids(conn, bside_titles, artist)
+            entry["bside_track_ids"] = resolve_track_ids(conn, bside_titles, artist, _media())
         elif s["side"] == "B" and s["aside"]:
-            aside_id = resolve_track_id(conn, s["aside"], artist)
+            aside_id = resolve_track_id(conn, s["aside"], artist, _media())
             entry["aside_track_id"] = aside_id
         enriched.append(entry)
     result["singles"] = enriched
@@ -246,7 +257,8 @@ def api_tags():
 
     conn = get_connection(DB_PATH)
     rows = conn.execute(
-        "SELECT theme_tags FROM tracks WHERE theme_tags IS NOT NULL AND theme_tags != ''"
+        "SELECT t.theme_tags FROM tracks t JOIN albums a ON a.discogs_id = t.album_id "
+        f"WHERE t.theme_tags IS NOT NULL AND t.theme_tags != '' AND {media_clause(_media())}"
     ).fetchall()
 
     counts: dict[str, int] = {}
@@ -460,10 +472,15 @@ def _now_utc() -> str:
 def api_lists():
     conn = get_connection(DB_PATH)
     rows = conn.execute(
-        """SELECT l.id, l.name, l.created_at,
-                  COUNT(lt.track_id) as track_count
+        f"""SELECT l.id, l.name, l.created_at,
+                  COUNT(m.track_id) as track_count
            FROM lists l
-           LEFT JOIN list_tracks lt ON lt.list_id = l.id
+           LEFT JOIN (
+               SELECT lt.list_id, lt.track_id FROM list_tracks lt
+               JOIN tracks t ON t.id = lt.track_id
+               JOIN albums a ON a.discogs_id = t.album_id
+               WHERE {media_clause(_media())}
+           ) m ON m.list_id = l.id
            GROUP BY l.id
            ORDER BY l.name COLLATE NOCASE"""
     ).fetchall()
@@ -516,14 +533,14 @@ def api_lists_delete(list_id: int):
 def api_list_tracks(list_id: int):
     conn = get_connection(DB_PATH)
     rows = conn.execute(
-        """SELECT t.id as track_id, t.title, t.artists, t.position as track_position,
+        f"""SELECT t.id as track_id, t.title, t.artists, t.position as track_position,
                   a.title as album_title, a.discogs_id as album_discogs_id, a.year,
                   a.artists_sort,
                   lt.added_at, lt.position as list_position
            FROM list_tracks lt
            JOIN tracks t ON t.id = lt.track_id
            JOIN albums a ON a.discogs_id = t.album_id
-           WHERE lt.list_id = ?
+           WHERE lt.list_id = ? AND {media_clause(_media())}
            ORDER BY lt.position, lt.added_at""",
         (list_id,),
     ).fetchall()

@@ -1,10 +1,11 @@
-﻿# My Music Meaning — v0.10.6
+﻿# My Music Meaning — v0.11.0
 
-A local, searchable database of vinyl records enriched with lyrics and AI-generated thematic summaries. Built with Python, SQLite, Flask, and Docker.
+A local, searchable database of vinyl records and CDs enriched with lyrics and AI-generated thematic summaries. Built with Python, SQLite, Flask, and Docker.
 
 ## Features
 
-- Imports your Discogs vinyl collection into a SQLite database (incremental - safe to re-run)
+- Imports your Discogs collection into a SQLite database (incremental - safe to re-run)
+- **Separate Vinyl and CD views**: a switch in the header shows one collection at a time, including its albums, tracks, tags, counts and list contents; the choice is remembered in the browser. A release is a CD when its Discogs format includes CD, CDr or SACD; everything else is under Vinyl, and mixed vinyl + CD releases appear in both
 - Fetches lyrics via syncedlyrics (lrclib, netease) for every track — no API token required; lrclib timeout increased to 30s
 - Generates 3–5 sentence thematic summaries and tag lists (e.g. `["longing", "travel", "alcohol"]`) using a local Ollama LLM or Claude
 - Responsive web UI: search by artist, album, title, lyrics, or theme tag; click any track for full lyrics and summary; one-click Summarise button in track detail modal
@@ -227,6 +228,8 @@ python all-songs.py --token TOKEN [--file tracks.xlsx]
 ## Web UI
 
 Open `http://localhost:5000` after starting the app.
+
+- **Vinyl / CD switch** - choose which collection to view. After adding CDs on Discogs, run *Sync Discogs* to import them. Background actions and the Debug page cover both collections. Data endpoints accept `?media=vinyl` (default) or `?media=cd`
 
 - **Search bar** - searches artist, album title, track title, lyrics, and summary simultaneously
 - **Tag cloud** - click any tag to filter; click again to clear. A **Theme** dropdown above the cloud filters visible tags to a selected theme (populated after running `group_tags.py`)
