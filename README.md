@@ -1,4 +1,4 @@
-# My Music Meaning — v0.17.0
+# My Music Meaning — v0.17.1
 
 A local, searchable database of vinyl records and CDs enriched with lyrics and AI-generated thematic summaries. Built with Python, SQLite, Flask, and Docker.
 
