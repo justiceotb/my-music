@@ -26,7 +26,7 @@ function readUrl() {
     list: Number(p.get("list")) || null,
     q: p.get("q") || "",
     styles: p.getAll("style"),
-    tag: p.get("tag"),
+    tags: p.getAll("tag"),
     decade: p.get("decade"),
     format: p.get("format"),
     filter: p.get("filter"),
@@ -38,8 +38,9 @@ function readUrl() {
 function toUrl(s) {
   const p = new URLSearchParams({ media: s.media });
   if (s.view !== "albums") p.set("view", s.view);
-  ["album", "list", "q", "tag", "decade", "format", "filter"].forEach(k => { if (s[k]) p.set(k, s[k]); });
+  ["album", "list", "q", "decade", "format", "filter"].forEach(k => { if (s[k]) p.set(k, s[k]); });
   s.styles.forEach(v => p.append("style", v));
+  s.tags.forEach(v => p.append("tag", v));
   if (s.sort !== "artist") p.set("sort", s.sort);
   if (s.page > 1) p.set("page", s.page);
   return `/?${p}`;
@@ -95,13 +96,14 @@ function sendJson(url, body, method = "POST") {
 
 function filterQuery() {
   const p = new URLSearchParams({ sort: state.sort });
-  ["q", "tag", "decade", "format", "filter"].forEach(k => { if (state[k]) p.set(k, state[k]); });
+  ["q", "decade", "format", "filter"].forEach(k => { if (state[k]) p.set(k, state[k]); });
   state.styles.forEach(v => p.append("style", v));
+  state.tags.forEach(v => p.append("tag", v));
   return p;
 }
 
 function hasFilters() {
-  return Boolean(state.q || state.tag || state.decade || state.format || state.filter || state.styles.length);
+  return Boolean(state.q || state.tags.length || state.decade || state.format || state.filter || state.styles.length);
 }
 
 function emptyMessage() {
@@ -167,6 +169,7 @@ async function renderAlbums(seq) {
   const albums = await apiFetch(`/api/albums?${filterQuery()}`);
   if (seq !== renderSeq) return;
   el("result-info").textContent = `${albums.length} albums`;
+  el("tag-done").textContent = `Show ${albums.length} albums`;
   const grid = el("albums-view");
   grid.innerHTML = albums.length ? "" : emptyMessage();
   albums.forEach(a => {
@@ -251,7 +254,7 @@ function trackCard(t, { meta, text, badges = "", tags = [] }) {
     <div class="track-card-list-popover-wrap"><button type="button" class="track-card-list-btn">+ List</button></div>`;
   tags.forEach(tag => {
     card.querySelector(".track-tags").appendChild(
-      pill(tag, state.tag === tag, () => go({ view: "songs", tag })));
+      pill(tag, state.tags.includes(tag), () => go({ view: "songs", tags: [tag] })));
   });
   const listButton = card.querySelector(".track-card-list-btn");
   listButton.addEventListener("click", e => {
@@ -272,6 +275,7 @@ async function renderSongs(seq) {
   if (seq !== renderSeq) return;
   const pages = Math.ceil(total / per_page);
   el("result-info").textContent = pages > 1 ? `${total} tracks — page ${page} of ${pages}` : `${total} tracks`;
+  el("tag-done").textContent = `Show ${total} tracks`;
   const box = el("tracks");
   box.innerHTML = tracks.length ? "" : emptyMessage();
   tracks.forEach(t => {
@@ -326,25 +330,90 @@ let facetData = { styles: [], decades: [], formats: [], tags: [] };
 
 async function loadFacets() {
   try {
-    const theme = el("theme-filter").value;
     const [styles, facets, tags] = await Promise.all([
       apiFetch("/api/styles"),
       apiFetch("/api/facets"),
-      apiFetch(theme ? `/api/tags?theme=${encodeURIComponent(theme)}` : "/api/tags"),
+      apiFetch("/api/tags"),
     ]);
     facetData = { styles, tags, decades: facets.decades, formats: facets.formats };
     renderFacets();
   } catch (_) {}
 }
 
-async function loadThemes() {
-  try {
-    const themes = await apiFetch("/api/themes");
-    const sel = el("theme-filter");
-    sel.length = 1;
-    themes.forEach(({ theme, tag_count }) => sel.add(new Option(`${theme} (${tag_count})`, theme)));
-    sel.classList.toggle("hidden", !themes.length);
-  } catch (_) {}
+// ── Theme and tag panel ───────────────────────
+
+const OTHER_THEME = "Other";
+let tagTheme = "";       // "" shows every theme
+let tagSort = "count";
+
+function toggleTag(tag) {
+  go({ tags: state.tags.includes(tag) ? state.tags.filter(t => t !== tag) : [...state.tags, tag] });
+}
+
+// Themes with the number of tags each has in this collection.
+function themeCounts() {
+  const counts = new Map();
+  if (!facetData.tags.some(t => t.theme)) return [];
+  facetData.tags.forEach(t => {
+    const name = t.theme || OTHER_THEME;
+    counts.set(name, (counts.get(name) || 0) + 1);
+  });
+  return [...counts].sort(([a], [b]) => (a === OTHER_THEME) - (b === OTHER_THEME) || a.localeCompare(b));
+}
+
+function renderTagPanel() {
+  const themes = themeCounts();
+  if (tagTheme && !themes.some(([name]) => name === tagTheme)) tagTheme = "";
+  const options = [["", "All themes"], ...themes.map(([name, n]) => [name, `${name} (${n})`])];
+
+  const select = el("theme-filter");
+  select.replaceChildren(...options.map(([value, label]) => new Option(label, value)));
+  select.value = tagTheme;
+  select.classList.toggle("hidden", !themes.length);
+
+  const list = el("theme-list");
+  list.replaceChildren(...options.map(([value, label]) => {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.textContent = label;
+    btn.dataset.key = `theme:${value}`;
+    btn.setAttribute("aria-pressed", String(value === tagTheme));
+    btn.addEventListener("click", () => {
+      tagTheme = value;
+      el("tag-search").value = "";
+      renderTagPanel();
+      list.querySelector('[aria-pressed="true"]').focus();
+    });
+    return btn;
+  }));
+  if (!themes.length) {
+    list.insertAdjacentHTML("beforeend", "<small>Run Group tags with AI in Maintenance to sort tags into themes.</small>");
+  }
+
+  // A search looks through every theme, not just the selected one.
+  const needle = el("tag-search").value.trim().toLowerCase();
+  const shown = facetData.tags
+    .filter(t => needle
+      ? t.tag.toLowerCase().includes(needle)
+      : !tagTheme || (t.theme || OTHER_THEME) === tagTheme)
+    .sort((a, b) => (tagSort === "alpha" ? 0 : b.count - a.count) || a.tag.localeCompare(b.tag));
+
+  const focused = document.activeElement?.dataset.key;
+  fill("facet-tag", shown.map(t => {
+    const btn = pill(`${t.tag} (${t.count})`, state.tags.includes(t.tag), () => toggleTag(t.tag));
+    btn.dataset.key = `tag:${t.tag}`;
+    return btn;
+  }), "No tags.");
+  if (focused?.startsWith("tag:")) {
+    el("facet-tag").querySelector(`[data-key="${CSS.escape(focused)}"]`)?.focus({ preventScroll: true });
+  }
+
+  el("tag-selected").textContent = `${state.tags.length} selected`;
+  el("tag-clear").classList.toggle("hidden", !state.tags.length);
+  document.querySelectorAll(".tags-sort").forEach(b => {
+    b.classList.toggle("active", b.dataset.sort === tagSort);
+    b.setAttribute("aria-pressed", String(b.dataset.sort === tagSort));
+  });
 }
 
 function fill(id, buttons, emptyText) {
@@ -363,11 +432,7 @@ function renderFacets() {
     }))), "No styles yet. Run Update library to load them.");
   fill("facet-decade", facetData.decades.map(d => single("decade", String(d.name), `${d.name}s (${d.count})`)), "No years.");
   fill("facet-format", facetData.formats.map(f => single("format", f.name, `${f.name} (${f.count})`)), "No formats.");
-  const needle = el("tag-search").value.trim().toLowerCase();
-  fill("facet-tag", facetData.tags
-    .filter(t => t.tag.toLowerCase().includes(needle))
-    .slice(0, 100)
-    .map(t => single("tag", t.tag, `${t.tag} (${t.count})`)), "No tags.");
+  renderTagPanel();
   fill("facet-filter", Object.entries(FILTERS).map(([value, label]) => single("filter", value, label)), "");
 }
 
@@ -376,14 +441,14 @@ function renderPills() {
     ...state.styles.map(s => [s, { styles: state.styles.filter(x => x !== s) }]),
     ...(state.decade ? [[`${state.decade}s`, { decade: null }]] : []),
     ...(state.format ? [[state.format, { format: null }]] : []),
-    ...(state.tag ? [[`#${state.tag}`, { tag: null }]] : []),
+    ...state.tags.map(tag => [`#${tag}`, { tags: state.tags.filter(t => t !== tag) }]),
     ...(state.filter ? [[FILTERS[state.filter] || state.filter, { filter: null }]] : []),
     ...(state.q ? [[`“${state.q}”`, { q: "" }]] : []),
   ];
   const buttons = active.map(([label, changes]) => pill(`${label} ×`, true, () => go(changes)));
   if (buttons.length > 1) {
     buttons.push(pill("Clear all", false, () =>
-      go({ styles: [], decade: null, format: null, tag: null, filter: null, q: "" })));
+      go({ styles: [], decade: null, format: null, tags: [], filter: null, q: "" })));
   }
   el("pills").replaceChildren(...buttons);
 }
@@ -392,15 +457,35 @@ el("search").addEventListener("input", debounce(e => {
   // Typing replaces the history entry so Back does not step through each letter.
   go({ q: e.target.value.trim() }, { replace: Boolean(state.q) });
 }, 300));
-el("tag-search").addEventListener("input", renderFacets);
-el("theme-filter").addEventListener("change", loadFacets);
+el("tag-search").addEventListener("input", renderTagPanel);
+el("theme-filter").addEventListener("change", e => {
+  tagTheme = e.target.value;
+  el("tag-search").value = "";
+  renderTagPanel();
+});
+document.querySelectorAll(".tags-sort").forEach(btn => {
+  btn.addEventListener("click", () => { tagSort = btn.dataset.sort; renderTagPanel(); });
+});
+el("tag-clear").addEventListener("click", () => go({ tags: [] }));
+el("tag-done").addEventListener("click", e => {
+  const panel = e.target.closest("details");
+  panel.open = false;
+  panel.querySelector("summary").focus();
+});
+document.addEventListener("keydown", e => {
+  if (e.key !== "Escape") return;
+  document.querySelectorAll("details.facet[open]").forEach(d => {
+    d.open = false;
+    d.querySelector("summary").focus();
+  });
+});
 el("sort-select").addEventListener("change", e => go({ sort: e.target.value }));
 document.querySelectorAll(".view-tabs button").forEach(btn => {
   btn.addEventListener("click", () => go({ view: btn.dataset.view, album: null, list: null }));
 });
 el("home-link").addEventListener("click", e => {
   e.preventDefault();
-  go({ view: "albums", album: null, list: null, q: "", styles: [], tag: null, decade: null, format: null, filter: null });
+  go({ view: "albums", album: null, list: null, q: "", styles: [], tags: [], decade: null, format: null, filter: null });
 });
 document.addEventListener("click", e => {
   document.querySelectorAll("details.facet[open]").forEach(d => {
@@ -636,7 +721,6 @@ function startJob(jobId, fetchFn) {
 
 function refreshLibrary() {
   loadStats();
-  loadThemes();
   loadFacets();
   render();
 }
@@ -980,7 +1064,7 @@ el("btn-group-tags").addEventListener("click", async () => {
           clearInterval(poll);
           btn.removeAttribute("aria-busy");
           btn.disabled = false;
-          loadThemes();
+          loadFacets();
         }
       } catch (_) {}
     }, 2000);
@@ -1007,7 +1091,6 @@ document.querySelectorAll(".media-switch button").forEach(btn => {
 (async () => {
   history.replaceState(null, "", toUrl(state));
   loadStats();
-  loadThemes();
   loadFacets();
   render();
 

@@ -189,11 +189,12 @@ def _track_filters() -> tuple[list, list]:
         columns = ("t.title", "t.artists", "a.title", "a.artists_sort", "t.lyrics", "t.summary")
         clauses.append("(" + " OR ".join(f"{c} LIKE ?" for c in columns) + ")")
         params.extend([f"%{q}%"] * len(columns))
-    tag = (request.args.get("tag") or "").strip()
-    if tag:
-        # theme_tags is a JSON array stored as text; LIKE is good enough for tags
-        clauses.append("t.theme_tags LIKE ?")
-        params.append(f'%"{tag}"%')
+    tags = [t.strip() for t in request.args.getlist("tag") if t.strip()]
+    if tags:
+        # theme_tags is a JSON array stored as text; LIKE is good enough for tags.
+        # Several tags match any of them, as styles do.
+        clauses.append("(" + " OR ".join(["t.theme_tags LIKE ?"] * len(tags)) + ")")
+        params.extend(f'%"{tag}"%' for tag in tags)
     status = _TRACK_FILTERS.get((request.args.get("filter") or "").strip())
     if status:
         clauses.append(status)
@@ -437,8 +438,9 @@ def api_tags():
     else:
         sorted_tags = sorted(counts.items(), key=lambda x: -x[1])
 
+    themes = dict(conn.execute("SELECT tag, theme FROM tag_themes").fetchall())
     conn.close()
-    return jsonify([{"tag": t, "count": c} for t, c in sorted_tags])
+    return jsonify([{"tag": t, "count": c, "theme": themes.get(t)} for t, c in sorted_tags])
 
 
 @app.route("/api/themes")
