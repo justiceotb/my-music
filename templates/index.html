@@ -11,7 +11,7 @@
 <body>
   <header class="container-fluid">
     <nav>
-      <ul><li><a href="/" id="home-link"><img src="/static/mmm.png" alt="My Music Means" style="height:4rem;vertical-align:middle;" /></a></li></ul>
+      <ul><li><a href="/" id="home-link"><img src="/static/mmm.png" alt="My Music Means" /></a></li></ul>
       <ul>
         <li>
           <div class="media-switch" role="group" aria-label="Collection">
@@ -21,7 +21,7 @@
         </li>
         <li id="stats-display" class="stats-text"></li>
         <li><small class="version-badge">v{{ version }}</small></li>
-        <li><button id="btn-update" class="outline secondary">Update library</button></li>
+        <li><button id="btn-update" class="outline secondary"><span>Update<span class="btn-extra"> library</span></span></button></li>
         <li><button id="btn-debug" class="debug-toggle outline secondary" title="Maintenance" aria-label="Maintenance">⚙</button></li>
       </ul>
     </nav>
@@ -73,7 +73,7 @@
             </div>
           </details>
           <details class="facet"><summary>More</summary><div class="facet-panel" id="facet-filter"></div></details>
-          <label class="sort-label">Sort:
+          <label class="sort-label"><span class="sort-text">Sort:</span>
             <select id="sort-select">
               <option value="artist">Artist</option>
               <option value="album">Album</option>
@@ -124,6 +124,7 @@
       <div class="debug-header">
         <button id="btn-debug-back" class="outline secondary">← Library</button>
         <h2>Maintenance</h2>
+        <small class="version-badge">v{{ version }}</small>
       </div>
 
       <section class="debug-section">
@@ -135,7 +136,7 @@
           <button id="btn-reset-stuck" class="outline secondary">Reset stuck summaries</button>
           <small id="reset-stuck-result" class="muted"></small>
         </div>
-        <div class="debug-actions-row" style="margin-top:0.5rem">
+        <div class="debug-actions-row">
           <a href="/api/db/download" id="btn-db-download" role="button" class="outline secondary" download>Download DB backup</a>
         </div>
       </section>
@@ -153,51 +154,67 @@
           <article class="debug-script-card">
             <h4>Summarise — Ollama</h4>
             <p>Run thematic summarisation for all unsummarised tracks with lyrics.</p>
-            <button class="outline" id="dbg-btn-summarise-ollama">Run</button>
+            <div class="card-actions">
+              <button class="outline" id="dbg-btn-summarise-ollama">Run</button>
+            </div>
           </article>
 
           <article class="debug-script-card">
             <h4>Backfill casual lines</h4>
             <p>Add casual one-liner to tracks that already have a summary but are missing it.</p>
-            <button class="outline" id="dbg-btn-backfill-casual">Run</button>
+            <div class="card-actions">
+              <button class="outline" id="dbg-btn-backfill-casual">Run</button>
+            </div>
           </article>
 
           <article class="debug-script-card">
             <h4>Fetch Lyrics (new)</h4>
             <p>Fetch lyrics for tracks not yet attempted.</p>
-            <button class="outline" id="dbg-btn-lyrics-new">Run</button>
+            <div class="card-actions">
+              <button class="outline" id="dbg-btn-lyrics-new">Run</button>
+            </div>
           </article>
 
           <article class="debug-script-card">
             <h4>Fetch Lyrics (retry failed)</h4>
             <p>Re-attempt lyrics for tracks previously marked not found or errored, leaving tracks with lyrics untouched.</p>
-            <button class="outline" id="dbg-btn-lyrics-failed">Run</button>
+            <div class="card-actions">
+              <button class="outline" id="dbg-btn-lyrics-failed">Run</button>
+            </div>
           </article>
 
           <article class="debug-script-card">
             <h4>Fetch Lyrics (retry all)</h4>
             <p>Re-attempt lyrics for every track, including those that already have lyrics.</p>
-            <button class="outline" id="dbg-btn-lyrics-all">Run</button>
+            <div class="card-actions">
+              <button class="outline" id="dbg-btn-lyrics-all">Run</button>
+            </div>
           </article>
 
           <article class="debug-script-card">
             <h4>Sync Discogs</h4>
             <p>Import new albums and tracks from your Discogs collection.</p>
-            <button class="outline" id="dbg-btn-sync">Run</button>
+            <div class="card-actions">
+              <button class="outline" id="dbg-btn-sync">Run</button>
+            </div>
           </article>
 
           <article class="debug-script-card">
             <h4>Enrich from Discogs</h4>
             <p>Back-fill missing album fields (year, styles, format) from Discogs release pages.</p>
-            <button class="outline" id="dbg-btn-enrich">Run</button>
+            <div class="card-actions">
+              <button class="outline" id="dbg-btn-enrich">Run</button>
+            </div>
           </article>
 
           <article class="debug-script-card">
             <h4>Fetch Singles</h4>
             <p>Search Discogs to find which album tracks were released as singles and record their b-sides.</p>
-            <button class="outline" id="dbg-btn-fetch-singles">Run</button>
-            <button class="outline secondary" id="dbg-btn-reset-singles" style="margin-left:0.5rem" title="Clear checked status for tracks with no singles found, then re-fetch">Reset &amp; re-fetch</button>
-            <button class="outline secondary" id="dbg-btn-reset-all-singles" style="margin-left:0.5rem" title="Delete ALL singles data and re-fetch from scratch (picks up new A/B-side data)">Reset all &amp; re-fetch</button>
+            <div class="card-actions">
+              <button class="outline" id="dbg-btn-fetch-singles">Run</button>
+              <button class="outline secondary" id="dbg-btn-reset-singles" title="Clear checked status for tracks with no singles found, then re-fetch">Reset &amp; re-fetch</button>
+              <button class="outline secondary" id="dbg-btn-reset-all-singles" title="Delete ALL singles data and re-fetch from scratch (picks up new A/B-side data)">Reset all &amp; re-fetch</button>
+            </div>
           </article>
 
         </div>
@@ -208,7 +225,7 @@
         <p class="muted">Uses the local AI to find near-duplicate tags (plurals, synonyms, spelling variants) and lets you merge them.</p>
         <div class="debug-actions-row">
           <button id="btn-suggest-merges" class="outline">Suggest merges</button>
-          <select id="tag-merge-model" style="width:auto;margin:0;font-size:0.85rem">
+          <select id="tag-merge-model">
             <option value="ollama">Ollama</option>
             <option value="claude">Claude</option>
           </select>
@@ -216,7 +233,7 @@
         <div id="tag-merge-results"></div>
         <div class="debug-actions-row" style="margin-top:0.75rem">
           <button id="btn-group-tags" class="outline">Group tags with AI</button>
-          <select id="tag-group-model" style="width:auto;margin:0;font-size:0.85rem">
+          <select id="tag-group-model">
             <option value="ollama">Ollama</option>
             <option value="claude">Claude</option>
           </select>

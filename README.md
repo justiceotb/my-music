@@ -11,6 +11,7 @@ A local, searchable database of vinyl records and CDs enriched with lyrics and A
 - **Update library**: one button imports new records, fetches lyrics, summarises (Ollama) and finds singles, with stage and progress; only one library job runs at a time. Set `AUTO_UPDATE_HOUR` (0-23, UTC in Docker) to run it daily
 - **Removed records**: records that have left your Discogs collection are listed in Maintenance and deleted only when you confirm
 - **Recently added** sort, based on the date each record joined your collection
+- **Phone-friendly layout**: a one-row header on phones and one button size across the app
 - **Separate Vinyl and CD views**: a switch in the header shows one collection at a time, including its albums, tracks, tags, counts and list contents; the choice is remembered in the browser. A release is a CD when its Discogs format includes CD, CDr or SACD; everything else is under Vinyl, and mixed vinyl + CD releases appear in both
 - Fetches lyrics via syncedlyrics (lrclib, netease) for every track — no API token required; lrclib timeout increased to 30s
 - Generates 3–5 sentence thematic summaries and tag lists (e.g. `["longing", "travel", "alcohol"]`) using a local Ollama LLM or Claude

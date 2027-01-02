@@ -209,7 +209,7 @@ async function renderAlbum(seq) {
   if (seq !== renderSeq) return;
   const box = el("album-view");
   box.innerHTML = `
-    <button class="outline secondary" id="btn-album-back" style="width:auto">← Albums</button>
+    <button class="outline secondary" id="btn-album-back">← Albums</button>
     <div class="album-head">${coverHtml(album)}
       <div>
         <h2>${escHtml(album.title)}</h2>
@@ -986,8 +986,8 @@ el("btn-suggest-merges").addEventListener("click", async () => {
           <span class="tag-merge-reason">${escHtml(s.reason)}</span>
         </div>
         <div class="tag-merge-actions">
-          <button class="outline btn-do-merge" style="font-size:0.8rem;padding:0.2rem 0.6rem;margin:0">Merge</button>
-          <button class="outline secondary btn-skip-merge" style="font-size:0.8rem;padding:0.2rem 0.6rem;margin:0">Skip</button>
+          <button class="outline btn-do-merge">Merge</button>
+          <button class="outline secondary btn-skip-merge">Skip</button>
         </div>
       `;
 
