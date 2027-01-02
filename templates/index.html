@@ -51,12 +51,25 @@
           <details class="facet"><summary>Style</summary><div class="facet-panel" id="facet-style"></div></details>
           <details class="facet"><summary>Decade</summary><div class="facet-panel" id="facet-decade"></div></details>
           <details class="facet"><summary>Format</summary><div class="facet-panel" id="facet-format"></div></details>
-          <details class="facet">
-            <summary>Tag</summary>
-            <div class="facet-panel">
-              <select id="theme-filter" class="hidden" aria-label="Tag theme"><option value="">All themes</option></select>
-              <input type="search" id="tag-search" placeholder="Find a tag…" aria-label="Find a tag" />
-              <div id="facet-tag"></div>
+          <details class="facet facet-wide">
+            <summary><span class="wide-only">Themes and tags</span><span class="narrow-only">Tag</span></summary>
+            <div class="facet-panel tag-panel">
+              <div id="theme-list" role="group" aria-label="Themes"></div>
+              <div class="tag-main">
+                <select id="theme-filter" aria-label="Tag theme"></select>
+                <div class="tag-toolbar">
+                  <input type="search" id="tag-search" placeholder="Find a tag in any theme…" aria-label="Find a tag" />
+                  <div class="tag-sorts" aria-label="Sort tags">
+                    <button type="button" class="tags-sort" data-sort="count">Most used</button>
+                    <button type="button" class="tags-sort" data-sort="alpha">A–Z</button>
+                  </div>
+                </div>
+                <div class="tag-scroll"><div id="facet-tag"></div></div>
+                <div class="tag-footer">
+                  <span><span id="tag-selected"></span> <button type="button" id="tag-clear" class="linklike">Clear</button></span>
+                  <button type="button" id="tag-done">Done</button>
+                </div>
+              </div>
             </div>
           </details>
           <details class="facet"><summary>More</summary><div class="facet-panel" id="facet-filter"></div></details>

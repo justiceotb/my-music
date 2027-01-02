@@ -23,3 +23,15 @@ def test_facets_and_album_detail(client, seeded_db):
     album = client.get("/api/albums/1").get_json()
     assert [t["position"] for t in album["tracks"]] == ["A1", "B1"]
     assert client.get("/api/albums/999").status_code == 404
+
+
+def test_several_tags_match_any_and_carry_themes(client, seeded_db):
+    conn = get_connection(seeded_db)
+    conn.execute("""UPDATE tracks SET theme_tags = '["travel"]' WHERE title = 'Something'""")
+    conn.execute("INSERT INTO tag_themes (tag, theme) VALUES ('jazz', 'Music')")
+    conn.commit()
+    conn.close()
+    assert sorted(_ids(client, "tag=jazz&tag=travel")) == [1, 2]
+    assert _ids(client, "tag=travel") == [1]
+    themes = {t["tag"]: t["theme"] for t in client.get("/api/tags").get_json()}
+    assert themes == {"jazz": "Music", "improvisation": None, "travel": None}
