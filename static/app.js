@@ -151,7 +151,7 @@ async function render() {
     else if (view === "songs") await renderSongs(seq);
     else if (view === "lists") await renderLists(seq);
     else if (view === "list") await renderList(seq);
-    else { loadDebugHealth(); loadRemoved(); }
+    else { loadLlmStatus(); loadDebugHealth(); loadRemoved(); }
   } catch (err) {
     if (seq === renderSeq) el("result-info").textContent = `Could not load: ${err.message}`;
   }
@@ -832,6 +832,38 @@ async function loadRemoved() {
     box.innerHTML = `<p class="muted">Failed to load: ${escHtml(err.message)}</p>`;
   }
 }
+
+const LLM_STATUS = {
+  online:         { text: "Online",        cls: "stat-ok" },
+  offline:        { text: "Offline",       cls: "stat-bad" },
+  model_missing:  { text: "Model missing", cls: "stat-warn" },
+  not_configured: { text: "Not set up",    cls: "stat-info" },
+};
+
+async function loadLlmStatus() {
+  const grid = el("llm-status-grid");
+  const btn = el("btn-check-llm");
+  btn.disabled = true;
+  btn.setAttribute("aria-busy", "true");
+  grid.innerHTML = "<p class='muted'>Checking…</p>";
+  try {
+    const { services } = await apiFetch("/api/debug/llm-status");
+    grid.innerHTML = services.map(s => `
+      <div class="debug-stat-card ${LLM_STATUS[s.status].cls}">
+        <div class="stat-value">${LLM_STATUS[s.status].text}</div>
+        <div class="stat-label">${escHtml(s.name)}</div>
+        <small class="muted llm-detail">${escHtml(s.model)}<br>${escHtml(s.detail)}</small>
+      </div>
+    `).join("");
+  } catch (err) {
+    grid.innerHTML = `<p class="muted">Failed to check services: ${escHtml(err.message)}</p>`;
+  } finally {
+    btn.disabled = false;
+    btn.removeAttribute("aria-busy");
+  }
+}
+
+el("btn-check-llm").addEventListener("click", loadLlmStatus);
 
 async function loadDebugHealth() {
   const grid = el("debug-health-grid");

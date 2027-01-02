@@ -223,6 +223,11 @@
       <section class="debug-section" id="debug-tag-merge">
         <h3>Tag Review &amp; Merge</h3>
         <p class="muted">Uses the local AI to find near-duplicate tags (plurals, synonyms, spelling variants) and lets you merge them.</p>
+        <p class="muted">Check the model you pick is online before running.</p>
+        <div id="llm-status-grid" class="debug-health-grid" aria-live="polite"></div>
+        <div class="debug-actions-row" style="margin-bottom:0.75rem">
+          <button id="btn-check-llm" class="outline secondary">Check again</button>
+        </div>
         <div class="debug-actions-row">
           <button id="btn-suggest-merges" class="outline">Suggest merges</button>
           <select id="tag-merge-model">

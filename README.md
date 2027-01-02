@@ -1,4 +1,4 @@
-# My Music Meaning — v0.16.2
+# My Music Meaning — v0.17.1
 
 A local, searchable database of vinyl records and CDs enriched with lyrics and AI-generated thematic summaries. Built with Python, SQLite, Flask, and Docker.
 
@@ -23,7 +23,7 @@ A local, searchable database of vinyl records and CDs enriched with lyrics and A
 - Per-track "Fetch Lyrics" and "Summarise" buttons in the track detail modal
 - Song list shows current page and total pages with First/Last/±10 jump buttons
 - All background tasks (sync, lyrics, summarise) are triggerable from the UI; Discogs artist disambiguation suffixes (e.g. "Alice Cooper (2)") are stripped before lyric searches
-- Debug & Maintenance page with database health stats and per-script run buttons
+- Debug & Maintenance page with database health stats, an LLM service check and per-script run buttons
 
 ## Project Structure
 
@@ -244,7 +244,7 @@ Open `http://localhost:5000` after starting the app.
 - **Filters** - search plus Style, Decade, Format, Themes and tags, and More (lyrics and singles status)
 - **Themes and tags** - on a wide screen, themes (after `group_tags.py`) are listed beside their tags; search covers every theme, and several selected tags match any of them
 - **Update library** - imports and processes new records; progress is shown in a banner with a **Stop** button
-- **Maintenance ⚙** - database health, records removed from Discogs, individual job buttons, tag merging and a database backup
+- **Maintenance ⚙** - whether Ollama and Claude are online (with the configured model available), database health, records removed from Discogs, individual job buttons, tag merging and a database backup
 
 ## Cloudflare Tunnel (optional external access)
 

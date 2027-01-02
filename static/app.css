@@ -416,6 +416,14 @@ header.container-fluid nav details.dropdown > ul li a {
 .debug-stat-card.stat-bad   .stat-value { color: #dc2626; }
 .debug-stat-card.stat-info  .stat-value { color: var(--pico-primary); }
 
+#llm-status-grid { grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); }
+
+.llm-detail {
+  display: block;
+  margin-top: 0.35rem;
+  overflow-wrap: anywhere;
+}
+
 .debug-actions-row {
   display: flex;
   align-items: center;
