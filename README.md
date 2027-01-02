@@ -1,10 +1,11 @@
-# My Music Meaning — v0.16.0
+# My Music Meaning — v0.16.2
 
 A local, searchable database of vinyl records and CDs enriched with lyrics and AI-generated thematic summaries. Built with Python, SQLite, Flask, and Docker.
 
 ## Features
 
 - Imports your Discogs collection into a SQLite database (incremental - safe to re-run)
+- Fills in missing artists on the next update, and clears the lyrics, summaries and singles of those tracks so they are looked up again with the right artist
 - **Browse by album**: a cover-art grid that opens into each record's tracks by side (or disc), plus Songs and Lists views
 - **Combined filters**: search, style (several at once), decade, format, tag and status can be used together, each shown as a removable pill. The page address records the view and filters, so reload, Back and bookmarks work. Discogs styles and genres are stored one per row; run an update once after upgrading to load styles and covers for records you already have
 - **Optional password**: set `APP_PASSWORD` and the browser asks for it (any username). Without it the app is open to anyone who can reach it. Use HTTPS if it is reachable from outside your network, since Basic authentication does not encrypt the password itself
@@ -158,7 +159,7 @@ Point Portainer at `docker-compose.yml` and stack it from there.
 
 ### `import_discogs.py`
 
-Pulls your entire Discogs collection into `music.db`. Albums already present are not re-downloaded, but their styles, genres, cover and date-added are refreshed from the collection listing - safe to re-run after adding new records.
+Pulls your entire Discogs collection into `music.db`. Albums already present are not re-downloaded, but their styles, genres, cover and date-added are refreshed from the collection listing - safe to re-run after adding new records. Blank album and track artists are filled from the same listing; tracks that had none have their lyrics, summaries and singles cleared so the later stages look them up again.
 
 ```bash
 python import_discogs.py --token TOKEN [--db music.db]

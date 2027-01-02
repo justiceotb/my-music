@@ -11,6 +11,7 @@ are flagged (removed_at) for the user to review; nothing is deleted here.
 """
 import argparse
 import os
+import re
 import time
 from datetime import datetime, timezone
 
@@ -31,6 +32,50 @@ def _data(obj) -> dict:
     return data if isinstance(data, dict) else {}
 
 
+def artist_name(artists) -> str:
+    """Display name from a Discogs JSON artist list, without "(2)"-style suffixes.
+
+    discogs_client has no artists_sort attribute, so the name comes from the raw data.
+    """
+    name = ""
+    joiner = ""
+    for artist in artists or []:
+        part = re.sub(r"\s*\(\d+\)$", "", (artist.get("name") or "").strip())
+        if not part:
+            continue
+        if name:
+            name += ", " if joiner in ("", ",") else f" {joiner} "
+        name += part
+        joiner = (artist.get("join") or "").strip()
+    return name
+
+
+def backfill_artist(conn, rid: int, artist: str) -> None:
+    """Fill in a missing artist, and redo whatever was looked up without it.
+
+    A track with no artist was imported that way, so its lyrics and singles may
+    have been searched by title alone and belong to somebody else's song.
+    """
+    if not artist:
+        return
+    conn.execute(
+        "UPDATE albums SET artists_sort = ? WHERE discogs_id = ? AND COALESCE(artists_sort, '') = ''",
+        (artist, rid),
+    )
+    blank = "album_id = ? AND COALESCE(artists, '') = ''"
+    conn.execute(
+        f"DELETE FROM track_singles WHERE track_id IN (SELECT id FROM tracks WHERE {blank})", (rid,)
+    )
+    conn.execute(
+        f"""UPDATE tracks
+            SET artists = ?, lyrics = NULL, lyrics_fetched_at = NULL, lyrics_source = NULL,
+                summary = NULL, summary_casual = NULL, theme_tags = NULL,
+                ai_processed_at = NULL, singles_checked_at = NULL
+            WHERE {blank}""",
+        (artist, rid),
+    )
+
+
 def refresh_album(conn, rid: int, item) -> None:
     """Update an existing album from the collection listing (no per-release request)."""
     info = _data(item.release)
@@ -43,6 +88,7 @@ def refresh_album(conn, rid: int, item) -> None:
            WHERE discogs_id = ?""",
         (info.get("cover_image"), _data(item).get("date_added"), rid),
     )
+    backfill_artist(conn, rid, artist_name(info.get("artists")))
 
 
 def add_tracks(conn, rid: int, release, artists_sort) -> int:
@@ -91,8 +137,8 @@ def import_collection(token: str, db_path: str) -> None:
     with get_connection(db_path) as conn:
         existing = {row[0] for row in conn.execute("SELECT discogs_id FROM albums")}
         # Albums saved without tracks by an earlier failed fetch get another try.
-        trackless = {row[0]: row[1] for row in conn.execute(
-            "SELECT discogs_id, artists_sort FROM albums a "
+        trackless = {row[0] for row in conn.execute(
+            "SELECT discogs_id FROM albums a "
             "WHERE NOT EXISTS (SELECT 1 FROM tracks t WHERE t.album_id = a.discogs_id)"
         )}
 
@@ -117,7 +163,10 @@ def import_collection(token: str, db_path: str) -> None:
                 time.sleep(1.0)
                 try:
                     with transaction(db_path) as conn:
-                        tracks_added += add_tracks(conn, rid, release.release, trackless[rid])
+                        artists_sort = conn.execute(
+                            "SELECT artists_sort FROM albums WHERE discogs_id = ?", (rid,)
+                        ).fetchone()[0]
+                        tracks_added += add_tracks(conn, rid, release.release, artists_sort)
                 except Exception as ex:
                     print(f"  [retry next sync] tracklist for release {rid}: {ex}", flush=True)
             albums_skipped += 1
@@ -139,10 +188,7 @@ def import_collection(token: str, db_path: str) -> None:
             except Exception:
                 notes = ""
 
-            try:
-                artists_sort = release.release.artists_sort
-            except Exception:
-                artists_sort = ""
+            artists_sort = artist_name(_data(release.release).get("artists"))
 
             styles = " ".join(release.release.styles) if release.release.styles else ""
 

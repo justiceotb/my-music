@@ -6,7 +6,7 @@ The discogs_client library is fully mocked - no real Discogs token needed.
 from unittest.mock import MagicMock, patch
 
 from db import get_connection
-from import_discogs import import_collection
+from import_discogs import artist_name, import_collection
 
 
 def _make_track(position, title, artists=None):
@@ -22,7 +22,9 @@ def _make_release(rid, title, year, artists_sort, styles, formats, notes_value, 
     release.id = rid
     release.title = title
     release.year = year
-    release.artists_sort = artists_sort
+    # As the real client: no artists_sort attribute, only the raw JSON.
+    del release.artists_sort
+    release.data = {"artists": [{"name": artists_sort}]}
     release.styles = styles
     release.formats = formats
     release.tracklist = tracklist
@@ -166,3 +168,50 @@ def test_styles_joined(MockClient, mock_sleep, tmp_db):
     album = conn.execute("SELECT styles FROM albums WHERE discogs_id = 9").fetchone()
     conn.close()
     assert album["styles"] == "Pop R&B Funk"
+
+
+# ── artist names ──────────────────────────────────────────────────────────────
+
+def test_artist_name_joins_and_strips_suffixes():
+    artists = [{"name": "Simon (2)", "join": "&"}, {"name": "Garfunkel", "join": ","}, {"name": "Friends"}]
+    assert artist_name(artists) == "Simon & Garfunkel, Friends"
+    assert artist_name(None) == ""
+
+
+@patch("import_discogs.time.sleep")
+@patch("import_discogs.discogs_client.Client")
+def test_blank_artist_is_backfilled_and_lookups_reset(MockClient, mock_sleep, tmp_db):
+    conn = get_connection(tmp_db)
+    # Album artist already filled by Enrich; one track still blank, one fine.
+    conn.execute(
+        "INSERT INTO albums (discogs_id, title, year, artists_sort, styles, format, notes, imported_at) "
+        "VALUES (3, 'Album', 2000, 'Enriched', '', '', '', '2024-01-01T00:00:00+00:00')"
+    )
+    for track_id, artists in ((1, None), (2, "Guest")):
+        conn.execute(
+            "INSERT INTO tracks (id, album_id, title, artists, lyrics, lyrics_fetched_at, summary) "
+            "VALUES (?, 3, 'Song', ?, 'words', '2024-01-01', 'about')",
+            (track_id, artists),
+        )
+        conn.execute("INSERT INTO track_singles (track_id, fetched_at) VALUES (?, '2024-01-01')", (track_id,))
+    conn.commit()
+    conn.close()
+
+    item = _make_release(
+        rid=3, title="Album", year=2000, artists_sort="The Band", styles=[],
+        formats=[], notes_value="", tracklist=[],
+    )
+    item.release.data = {"artists": [{"name": "The Band"}]}
+    MockClient.return_value = _build_client_with_releases([item])
+
+    import_collection("fake-token", tmp_db)
+
+    conn = get_connection(tmp_db)
+    album = conn.execute("SELECT artists_sort FROM albums WHERE discogs_id = 3").fetchone()
+    tracks = conn.execute("SELECT artists, lyrics, lyrics_fetched_at, summary FROM tracks ORDER BY id").fetchall()
+    singles = [r[0] for r in conn.execute("SELECT track_id FROM track_singles")]
+    conn.close()
+    assert album["artists_sort"] == "Enriched"
+    assert tuple(tracks[0]) == ("The Band", None, None, None)
+    assert tuple(tracks[1]) == ("Guest", "words", "2024-01-01", "about")
+    assert singles == [2]
