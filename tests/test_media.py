@@ -62,3 +62,15 @@ def test_resolve_track_id_stays_in_media(seeded_db):
     assert resolve_track_id(conn, "So What", "Miles Davis", "cd") == cd_track
     assert resolve_track_id(conn, "So What", "Miles Davis", "vinyl") != cd_track
     conn.close()
+
+
+def test_health_counts_each_media(client, seeded_db):
+    _add(seeded_db, 10, "CD Album")
+    _add(seeded_db, 11, "Vinyl LP CD Album")
+
+    health = client.get("/api/debug/health").get_json()
+    assert [health[m]["total_albums"] for m in ("all", "vinyl", "cd")] == [4, 3, 2]
+    assert [health[m]["total_tracks"] for m in ("all", "vinyl", "cd")] == [5, 4, 2]
+    assert health["cd"]["with_tags"] == 2
+    assert health["cd"]["pending_lyrics"] == 2
+    assert health["cd"]["with_summary"] == 0
