@@ -20,6 +20,7 @@ import discogs_client
 from version import __version__
 
 from db import init_db, set_album_styles, transaction
+from discogs_api import wait_on_rate_limit
 
 
 def now_iso() -> str:
@@ -119,7 +120,7 @@ def flag_removed(db_path: str, present: set) -> int:
 def import_collection(token: str, db_path: str) -> None:
     init_db(db_path)
 
-    d = discogs_client.Client("MusicEnrich/1.0", user_token=token)
+    d = wait_on_rate_limit(discogs_client.Client("MusicEnrich/1.0", user_token=token))
     try:
         me = d.identity()
     except Exception as ex:

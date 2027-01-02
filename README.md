@@ -1,10 +1,11 @@
-# My Music Meaning — v0.17.1
+# My Music Meaning — v0.17.2
 
 A local, searchable database of vinyl records and CDs enriched with lyrics and AI-generated thematic summaries. Built with Python, SQLite, Flask, and Docker.
 
 ## Features
 
 - Imports your Discogs collection into a SQLite database (incremental - safe to re-run)
+- Waits a minute and retries when Discogs rate-limits a request, instead of failing the update
 - Fills in missing artists on the next update, and clears the lyrics, summaries and singles of those tracks so they are looked up again with the right artist
 - **Browse by album**: a cover-art grid that opens into each record's tracks by side (or disc), plus Songs and Lists views
 - **Combined filters**: search, style (several at once), decade, format, tag and status can be used together, each shown as a removable pill. The page address records the view and filters, so reload, Back and bookmarks work. Discogs styles and genres are stored one per row; run an update once after upgrading to load styles and covers for records you already have
@@ -30,6 +31,7 @@ A local, searchable database of vinyl records and CDs enriched with lyrics and A
 ```
 my-music/
 ├── db.py                 # Shared DB helpers (schema, connection, transactions)
+├── discogs_api.py        # Waits and retries when Discogs rate-limits a request
 ├── import_discogs.py     # Discogs → SQLite importer
 ├── update_library.py     # Import, lyrics, summaries and singles in one run
 ├── fetch_lyrics_synced.py  # syncedlyrics fetcher - lrclib/netease, no token required

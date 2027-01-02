@@ -16,6 +16,7 @@ from datetime import datetime, timezone
 import discogs_client
 
 from db import init_db, get_connection, set_album_styles, transaction
+from discogs_api import wait_on_rate_limit
 from version import __version__
 
 
@@ -26,7 +27,7 @@ def now_iso() -> str:
 def enrich_collection(token: str, db_path: str) -> None:
     init_db(db_path)
 
-    d = discogs_client.Client(f"MusicEnrich/{__version__}", user_token=token)
+    d = wait_on_rate_limit(discogs_client.Client(f"MusicEnrich/{__version__}", user_token=token))
     try:
         me = d.identity()
     except Exception as ex:
