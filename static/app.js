@@ -865,29 +865,38 @@ async function loadLlmStatus() {
 
 el("btn-check-llm").addEventListener("click", loadLlmStatus);
 
+// Each row: label, stat, and the status class for one collection's counts.
+const HEALTH_ROWS = [
+  ["Total albums",    "total_albums",    () => "stat-info"],
+  ["Total tracks",    "total_tracks",    () => "stat-info"],
+  ["With lyrics",     "with_lyrics",     h => h.with_lyrics === h.total_tracks ? "stat-ok" : "stat-warn"],
+  ["No lyrics",       "no_lyrics",       h => h.no_lyrics === 0 ? "stat-ok" : "stat-warn"],
+  ["Pending lyrics",  "pending_lyrics",  h => h.pending_lyrics === 0 ? "stat-ok" : "stat-warn"],
+  ["With summary",    "with_summary",    h => h.with_summary === h.with_lyrics ? "stat-ok" : "stat-warn"],
+  ["With tags",       "with_tags",       h => h.with_tags === h.with_summary ? "stat-ok" : "stat-warn"],
+  ["Pending summary", "pending_summary", h => h.pending_summary === 0 ? "stat-ok" : "stat-warn"],
+  ["Stuck (no data)", "stuck_summary",   h => h.stuck_summary === 0 ? "stat-ok" : "stat-bad"],
+];
+const HEALTH_COLUMNS = [["vinyl", "Vinyl"], ["cd", "CD"], ["all", "All"]];
+
 async function loadDebugHealth() {
-  const grid = el("debug-health-grid");
+  const box = el("debug-health");
   try {
-    const h = await apiFetch("/api/debug/health");
-    const cards = [
-      { label: "Total tracks",   value: h.total_tracks,    cls: "stat-info" },
-      { label: "Total albums",   value: h.total_albums,    cls: "stat-info" },
-      { label: "With lyrics",    value: h.with_lyrics,     cls: h.with_lyrics  === h.total_tracks ? "stat-ok" : "stat-warn" },
-      { label: "No lyrics",      value: h.no_lyrics,       cls: h.no_lyrics    === 0 ? "stat-ok" : "stat-warn" },
-      { label: "Pending lyrics", value: h.pending_lyrics,  cls: h.pending_lyrics === 0 ? "stat-ok" : "stat-warn" },
-      { label: "With summary",   value: h.with_summary,    cls: h.with_summary === h.with_lyrics ? "stat-ok" : "stat-warn" },
-      { label: "With tags",      value: h.with_tags,       cls: h.with_tags    === h.with_summary ? "stat-ok" : "stat-warn" },
-      { label: "Pending summary",value: h.pending_summary, cls: h.pending_summary === 0 ? "stat-ok" : "stat-warn" },
-      { label: "Stuck (no data)",value: h.stuck_summary,   cls: h.stuck_summary  === 0 ? "stat-ok" : "stat-bad" },
-    ];
-    grid.innerHTML = cards.map(({ label, value, cls }) => `
-      <div class="debug-stat-card ${cls}">
-        <div class="stat-value">${value}</div>
-        <div class="stat-label">${label}</div>
-      </div>
-    `).join("");
+    const health = await apiFetch("/api/debug/health");
+    const head = HEALTH_COLUMNS.map(([, name]) => `<th scope="col">${name}</th>`).join("");
+    const rows = HEALTH_ROWS.map(([label, key, cls]) => `
+      <tr>
+        <th scope="row">${label}</th>
+        ${HEALTH_COLUMNS.map(([media]) =>
+          `<td class="${cls(health[media])}">${health[media][key]}</td>`).join("")}
+      </tr>`).join("");
+    box.innerHTML = `
+      <table class="health-table">
+        <thead><tr><td></td>${head}</tr></thead>
+        <tbody>${rows}</tbody>
+      </table>`;
   } catch (err) {
-    grid.innerHTML = `<p class="muted">Failed to load health data: ${escHtml(err.message)}</p>`;
+    box.innerHTML = `<p class="muted">Failed to load health data: ${escHtml(err.message)}</p>`;
   }
 }
 

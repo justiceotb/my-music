@@ -825,34 +825,38 @@ def api_track_lists(track_id: int):
 # API - debug / maintenance
 # ──────────────────────────────────────────────
 
+# Health counts over tracks (alias t), one column per stat.
+_HEALTH_TRACK_COUNTS = {
+    "total_tracks": "1",
+    "pending_lyrics": "t.lyrics_source IS NULL",
+    "pending_summary": "t.lyrics IS NOT NULL AND t.ai_processed_at IS NULL",
+    "stuck_summary": "t.ai_processed_at IS NOT NULL AND (t.summary IS NULL OR t.summary = '')",
+    "no_lyrics": "t.lyrics_source IN ('not_found', 'error')",
+    "with_lyrics": "t.lyrics IS NOT NULL AND t.lyrics_source NOT IN ('not_found', 'error')",
+    "with_summary": "t.ai_processed_at IS NOT NULL AND t.summary IS NOT NULL AND t.summary != ''",
+    "with_tags": "t.theme_tags IS NOT NULL AND t.theme_tags != '[]' AND t.theme_tags != ''",
+}
+
+
+def _health_counts(conn, media: str | None) -> dict:
+    """Health counts for one collection, or for everything when media is None."""
+    columns = ", ".join(
+        f"COUNT(CASE WHEN {condition} THEN 1 END) AS {name}"
+        for name, condition in _HEALTH_TRACK_COUNTS.items()
+    )
+    join = f"JOIN albums a ON a.discogs_id = t.album_id WHERE {media_clause(media)}" if media else ""
+    counts = dict(conn.execute(f"SELECT {columns} FROM tracks t {join}").fetchone())
+    where = f"WHERE {media_clause(media)}" if media else ""
+    counts["total_albums"] = conn.execute(f"SELECT COUNT(*) FROM albums a {where}").fetchone()[0]
+    return counts
+
+
 @app.route("/api/debug/health")
 def api_debug_health():
+    """Database health for everything and for each collection."""
     conn = get_connection(DB_PATH)
-    data = {
-        "pending_lyrics": conn.execute(
-            "SELECT COUNT(*) FROM tracks WHERE lyrics_source IS NULL"
-        ).fetchone()[0],
-        "pending_summary": conn.execute(
-            "SELECT COUNT(*) FROM tracks WHERE lyrics IS NOT NULL AND ai_processed_at IS NULL"
-        ).fetchone()[0],
-        "stuck_summary": conn.execute(
-            "SELECT COUNT(*) FROM tracks WHERE ai_processed_at IS NOT NULL AND (summary IS NULL OR summary = '')"
-        ).fetchone()[0],
-        "no_lyrics": conn.execute(
-            "SELECT COUNT(*) FROM tracks WHERE lyrics_source IN ('not_found', 'error')"
-        ).fetchone()[0],
-        "total_tracks": conn.execute("SELECT COUNT(*) FROM tracks").fetchone()[0],
-        "total_albums": conn.execute("SELECT COUNT(*) FROM albums").fetchone()[0],
-        "with_lyrics": conn.execute(
-            "SELECT COUNT(*) FROM tracks WHERE lyrics IS NOT NULL AND lyrics_source NOT IN ('not_found', 'error')"
-        ).fetchone()[0],
-        "with_summary": conn.execute(
-            "SELECT COUNT(*) FROM tracks WHERE ai_processed_at IS NOT NULL AND summary IS NOT NULL AND summary != ''"
-        ).fetchone()[0],
-        "with_tags": conn.execute(
-            "SELECT COUNT(*) FROM tracks WHERE theme_tags IS NOT NULL AND theme_tags != '[]' AND theme_tags != ''"
-        ).fetchone()[0],
-    }
+    data = {"all": _health_counts(conn, None)}
+    data.update({media: _health_counts(conn, media) for media in MEDIA_TYPES})
     conn.close()
     return jsonify(data)
 

@@ -416,6 +416,16 @@ header.container-fluid nav details.dropdown > ul li a {
 .debug-stat-card.stat-bad   .stat-value { color: #dc2626; }
 .debug-stat-card.stat-info  .stat-value { color: var(--pico-primary); }
 
+/* Health counts per collection */
+.health-table { max-width: 36rem; font-variant-numeric: tabular-nums; }
+.health-table th[scope="col"],
+.health-table td { text-align: right; }
+.health-table td { font-weight: 700; }
+.health-table td.stat-ok   { color: #059669; }
+.health-table td.stat-warn { color: #d97706; }
+.health-table td.stat-bad  { color: #dc2626; }
+.health-table td.stat-info { color: var(--pico-primary); }
+
 #llm-status-grid { grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); }
 
 .llm-detail {
