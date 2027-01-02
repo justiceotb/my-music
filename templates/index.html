@@ -128,6 +128,15 @@
       </div>
 
       <section class="debug-section">
+        <h3>LLM Services</h3>
+        <p class="muted">Check these are online before running a summarise or tagging job.</p>
+        <div id="llm-status-grid" class="debug-health-grid" aria-live="polite"></div>
+        <div class="debug-actions-row">
+          <button id="btn-check-llm" class="outline secondary">Check again</button>
+        </div>
+      </section>
+
+      <section class="debug-section">
         <h3>Database Health</h3>
         <div id="debug-health-grid" class="debug-health-grid">
           <p class="muted">Loading…</p>

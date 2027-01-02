@@ -17,6 +17,8 @@ import os
 import subprocess
 import sys
 import time
+import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from threading import Lock, Thread
 
@@ -30,6 +32,7 @@ from version import __version__
 app = Flask(__name__)
 
 DB_PATH = os.environ.get("DB_PATH", "music.db")
+CLAUDE_MODEL = "claude-haiku-4-5-20251001"
 
 # Simple in-process job tracker so the UI can poll status
 _jobs: dict[str, dict] = {}
@@ -854,6 +857,44 @@ def api_debug_health():
     return jsonify(data)
 
 
+def _check_ollama() -> dict:
+    """Is the Ollama server answering, and has it got the configured model?"""
+    host = os.environ.get("OLLAMA_HOST", "http://localhost:11434").rstrip("/")
+    model = os.environ.get("OLLAMA_MODEL", "llama3")
+    result = {"name": "Ollama", "model": model}
+    try:
+        with urllib.request.urlopen(f"{host}/api/tags", timeout=5) as response:
+            names = {m["name"] for m in json.load(response)["models"]}
+    except Exception as ex:
+        return {**result, "status": "offline", "detail": f"No answer from {host}: {ex}"}
+    wanted = model if ":" in model else f"{model}:latest"
+    if wanted not in names:
+        return {**result, "status": "model_missing",
+                "detail": f"Server is up at {host}, but the model is not pulled. Run: ollama pull {model}"}
+    return {**result, "status": "online", "detail": f"Ready at {host}"}
+
+
+def _check_claude() -> dict:
+    """Is the Anthropic API reachable with this key? Looks up the model, which uses no tokens."""
+    result = {"name": "Claude", "model": CLAUDE_MODEL}
+    key = os.environ.get("ANTHROPIC_API_KEY")
+    if not key:
+        return {**result, "status": "not_configured", "detail": "ANTHROPIC_API_KEY not set"}
+    try:
+        import anthropic
+        anthropic.Anthropic(api_key=key, timeout=5, max_retries=0).models.retrieve(CLAUDE_MODEL)
+    except Exception as ex:
+        return {**result, "status": "offline", "detail": str(ex)}
+    return {**result, "status": "online", "detail": "API key accepted"}
+
+
+@app.route("/api/debug/llm-status")
+def api_debug_llm_status():
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        checks = [pool.submit(_check_ollama), pool.submit(_check_claude)]
+        return jsonify({"services": [check.result() for check in checks]})
+
+
 @app.route("/api/tags/suggest-merges", methods=["POST"])
 def api_suggest_tag_merges():
     """Ask the local AI to find near-duplicate tags and suggest merges."""
@@ -901,7 +942,7 @@ def api_suggest_tag_merges():
                 return jsonify({"error": "ANTHROPIC_API_KEY not set"}), 400
             client = anthropic.Anthropic(api_key=key)
             response = client.messages.create(
-                model="claude-haiku-4-5-20251001",
+                model=CLAUDE_MODEL,
                 max_tokens=1024,
                 messages=[{"role": "user", "content": prompt}],
             )

@@ -5,6 +5,7 @@ Uses Flask's test client. subprocess.Popen is mocked so no real subprocesses
 spawn. DB_PATH is overridden via an env var before the app module is imported.
 """
 import importlib
+import io
 import json
 import os
 import sys
@@ -196,3 +197,39 @@ def test_sync_requires_discogs_token(client):
     os.environ.pop("DISCOGS_TOKEN", None)
     resp = client.post("/api/sync")
     assert resp.status_code == 400
+
+
+# ── LLM service status ────────────────────────────────────────────────────────
+
+def _tags_response(*names):
+    body = io.BytesIO(json.dumps({"models": [{"name": n} for n in names]}).encode())
+    response = MagicMock()
+    response.__enter__.return_value = body
+    return response
+
+
+def _llm_status(client):
+    services = client.get("/api/debug/llm-status").get_json()["services"]
+    return {s["name"]: s["status"] for s in services}
+
+
+@pytest.mark.parametrize("pulled, expected", [("llama3:latest", "online"), ("mistral:latest", "model_missing")])
+def test_llm_status_ollama_model(client, monkeypatch, pulled, expected):
+    monkeypatch.delenv("OLLAMA_MODEL", raising=False)
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    with patch("urllib.request.urlopen", return_value=_tags_response(pulled)):
+        assert _llm_status(client) == {"Ollama": expected, "Claude": "not_configured"}
+
+
+def test_llm_status_offline(client, monkeypatch):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key")
+    with patch("urllib.request.urlopen", side_effect=OSError("refused")), \
+            patch("anthropic.Anthropic") as anthropic_client:
+        anthropic_client.return_value.models.retrieve.side_effect = RuntimeError("bad key")
+        assert _llm_status(client) == {"Ollama": "offline", "Claude": "offline"}
+
+
+def test_llm_status_claude_online(client, monkeypatch):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key")
+    with patch("urllib.request.urlopen", side_effect=OSError("refused")), patch("anthropic.Anthropic"):
+        assert _llm_status(client)["Claude"] == "online"
