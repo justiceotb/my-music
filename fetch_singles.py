@@ -25,6 +25,7 @@ from itertools import islice
 import discogs_client
 
 from db import MEDIA_TYPES, init_db, get_connection, transaction, resolve_track_id
+from discogs_api import wait_on_rate_limit
 from version import __version__
 
 _ARTIST_SUFFIX = re.compile(r"\s*\(\d+\)\s*$")
@@ -159,7 +160,7 @@ def backfill_bside_singles(db_path: str) -> int:
 def fetch_singles(token: str, db_path: str, batch_size: int) -> None:
     init_db(db_path)
 
-    d = discogs_client.Client(f"MusicEnrich/{__version__}", user_token=token)
+    d = wait_on_rate_limit(discogs_client.Client(f"MusicEnrich/{__version__}", user_token=token))
     try:
         me = d.identity()
     except Exception as ex:
